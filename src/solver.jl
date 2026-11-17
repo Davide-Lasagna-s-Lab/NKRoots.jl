@@ -59,7 +59,8 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
 - `globalisation=:hookstep` restricts the step to a trust region; `:backtracking` halves the GMRES
   step until its ratio exceeds `eta`; `:none` takes the GMRES step as it is, classical Newton.
 - `trust=:classical` moves the radius of the hookstep after each trial by its ratio, the classical
-  rule; `trust=:scan` chooses the radius among several trials in the same Krylov space: the one of
+  rule; `trust=:delayed` widens it five times after every accepted step and narrows it by 1.5 after
+  a rejected one, the delayed gratification of Transtrum and Sethna (2012); `trust=:scan` chooses the radius among several trials in the same Krylov space: the one of
   smallest residual among thirteen radii, `scan=:greedy`, or the largest radius whose step has a
   ratio above `eta`, found to a factor √2 by expansion and bisection, `scan=:longest`. The longest
   step may lower the residual less now and leave room for longer steps after it.
@@ -113,8 +114,8 @@ function nkroot!(F!, J, x; precond=nothing,
     # ---- input checks ----
     globalisation in (:hookstep, :backtracking, :none) ||
         throw(ArgumentError("globalisation must be :hookstep, :backtracking or :none"))
-    trust in (:classical, :scan) ||
-        throw(ArgumentError("trust must be :classical or :scan"))
+    trust in (:classical, :delayed, :scan) ||
+        throw(ArgumentError("trust must be :classical, :delayed or :scan"))
     scan in (:greedy, :longest) ||
         throw(ArgumentError("scan must be :greedy or :longest"))
     acceleration in (:none, :geodesic) ||

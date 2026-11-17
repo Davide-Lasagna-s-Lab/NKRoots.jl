@@ -13,8 +13,8 @@ The package has four parts, and this page follows them.
 - **The interface.** One function, `nkroot!`. The Jacobian is a finite difference, dual numbers or
   an operator of your own.
 - **Globalisation.** Classical Newton, backtracking along the Newton step, or a trust region in the
-  Krylov space, the hookstep. The radius of the trust region follows the classical rule or one of
-  two scans, and the hookstep can carry a second-order correction, the geodesic acceleration.
+  Krylov space, the hookstep. The radius of the trust region follows the classical rule, a rule that
+  widens it fast and narrows it slowly, or one of two scans, and the hookstep can carry a second-order correction, the geodesic acceleration.
 - **Preconditioning.** A right preconditioner, fixed or moved with the point, with the trust region
   kept on the step in `x`. Flexible GMRES is at hand for preconditioners that stretch a few
   directions.
@@ -275,7 +275,7 @@ The step, in [Globalisation](#globalisation).
 | `eta` | `1e-3` | smallest ratio of the actual to the predicted reduction of $\lVert F\rVert^2$ for a step to be accepted | hookstep, backtracking |
 | `Δmax` | `Inf` | largest radius, and largest step of backtracking | hookstep, backtracking |
 | `Δ` | `1e-2` | first radius of the trust region, capped by `Δmax` | hookstep |
-| `trust` | `:classical` | `:classical` or `:scan`, the rule of the radius | hookstep |
+| `trust` | `:classical` | `:classical`, `:delayed` or `:scan`, the rule of the radius | hookstep |
 | `scan` | `:greedy` | `:greedy` or `:longest`, the trial that a scan keeps | hookstep with `trust=:scan` |
 | `acceleration` | `:none` | `:none` or `:geodesic`, the second-order correction | hookstep |
 | `alpha` | `0.75` | longest acceleration accepted, relative to the velocity | `acceleration=:geodesic` |

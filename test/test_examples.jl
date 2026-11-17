@@ -196,6 +196,7 @@ rotate(ω) = [ω[mod1(2 - i, size(ω, 1)), mod1(2 - j, size(ω, 2))] for i in ax
 
     # ---- the hookstep converges from every guess, with every rule ----
     rules = ((trust=:classical,),
+             (trust=:delayed,),
              (trust=:scan, scan=:greedy),
              (trust=:scan, scan=:longest),
              (trust=:classical, acceleration=:geodesic),
