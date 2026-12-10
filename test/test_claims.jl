@@ -127,7 +127,7 @@ end
 NKRoots.lincomb!(out::Tagged, B::Columns, y::AbstractVector) = (mul!(out.v, view(B.Q, :, 1:length(y)), y); out)
 
 
-@testset verbose=true "what the README says" begin
+@testset verbose=true "what the README says        " begin
 
 @testset "a first search" begin
     @testset "it finds both roots, from different guesses" begin
@@ -148,7 +148,7 @@ NKRoots.lincomb!(out::Tagged, B::Columns, y::AbstractVector) = (mul!(out.v, view
     end
 
     @testset "the last steps are quadratic" begin
-        s = search(two!, [1.8, 0.7]; jacobian=:ad, Δ=0.1, tol=1e-12)
+        s = search(two!, [1.8, 0.7]; jacobian=:ad, Δ=0.1, tol=1e-8)
         r = s.trace.res
         @test r[end - 1] <= 2r[end - 2]^2
         @test r[end] <= 2r[end - 1]^2

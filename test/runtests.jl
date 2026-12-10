@@ -1,7 +1,8 @@
+using Test
 using LinearAlgebra
 using Random
+
 using NKRoots
-using Test
 
 include("test_jacobian.jl")
 include("test_solver.jl")
