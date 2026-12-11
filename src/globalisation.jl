@@ -2,6 +2,8 @@
 # accepted step.
 #
 #   globalisation=:hookstep, trust=:classical   the hookstep, with the classical rule of the radius
+#   globalisation=:hookstep, trust=:delayed     the hookstep, with a radius that widens much after an
+#                                               accepted step and narrows little after a rejected one
 #   globalisation=:hookstep, trust=:scan        the hookstep at several radii, in the same Krylov space:
 #                                               the one of smallest residual, scan=:greedy, or the
 #                                               longest that lowers the residual, scan=:longest
@@ -25,6 +27,10 @@
 # the factors of the radius tried by scan=:greedy, 1/8 to 8 in steps of √2
 const SCAN = 2.0 .^ (-3:0.5:3)
 
+# the factors of trust=:delayed, those of Transtrum and Sethna (2012, section 2.1) for larger problems
+const WIDEN  = 5.0 # the radius grows by this after an accepted step
+const NARROW = 1.5 # and shrinks by this after a rejected one
+
 # the accepted step of the model, by the rule of globalisation and, for the hookstep, of trust and scan
 function _step(trial!, model, ws, Δ; globalisation, trust, scan, Δmax, eta, Δmin)
     globalisation === :none &&
@@ -33,6 +39,8 @@ function _step(trial!, model, ws, Δ; globalisation, trust, scan, Δmax, eta, Δ
         return _backtracking(trial!, model, ws, Δ; Δmax=Δmax, eta=eta, Δmin=Δmin)
     trust === :classical &&
         return _classical(trial!, model, ws, Δ; Δmax=Δmax, eta=eta, Δmin=Δmin)
+    trust === :delayed &&
+        return _delayed(trial!, model, ws, Δ; Δmax=Δmax, eta=eta, Δmin=Δmin)
     scan === :greedy &&
         return _greedy(trial!, model, ws, Δ; Δmax=Δmax, eta=eta, Δmin=Δmin)
 
@@ -73,6 +81,47 @@ function _classical(trial!, model, ws, Δ; Δmax, eta, Δmin)
             while Δ >= max(ℓ, Δmin)
                 Δ /= 4
             end
+        end
+        (accepted || !(Δmin <= Δ < Inf)) &&
+            return (accepted = accepted,
+                    y        = s,
+                    kind     = at ? "hook" : "newton",
+                    ρ        = ρ,
+                    used     = used,
+                    Δ        = Δ,
+                    x        = ws.xn,
+                    r        = ws.rn,
+                    res      = res,
+                    trials   = trials)
+        y, at, μ = model.hook(Δ)
+        used     = Δ
+    end
+end
+
+# trust=:delayed: the update of delayed gratification of Transtrum and Sethna (2012, section 2.1),
+# which they give for the damping of Levenberg–Marquardt and for a radius alike, on the radius of the
+# hookstep. The first trial with ρ > eta is accepted, and the radius then grows by WIDEN, whatever
+# the ratio. A rejected trial shrinks it by NARROW only, and gives a shorter hookstep in the same
+# space. The radius thus opens fast and closes slowly: the steps stay long, and a step that is too
+# long costs a few residuals more than with the classical rule. A rejected step inside the region
+# is the same for every radius above its length, so the radius falls below that length at once
+function _delayed(trial!, model, ws, Δ; Δmax, eta, Δmin)
+    trials   = Tuple{Float64, Float64}[]
+    used     = Δ
+    y, at, μ = model.hook(Δ)
+    while true
+        res, ρ, s = trial!(y, μ)
+        accepted  = ρ > eta
+
+        # ---- the radius: wider after an accepted step, a little narrower after a rejected one, from
+        #      the length of the step when it lay inside the region ----
+        if accepted
+            Δ = min(WIDEN*Δ, Δmax)
+        else
+            push!(trials, (used, ρ))
+            at ||
+                (Δ = min(Δ, model.len(y)))
+            Δ /= NARROW
         end
         (accepted || !(Δmin <= Δ < Inf)) &&
             return (accepted = accepted,

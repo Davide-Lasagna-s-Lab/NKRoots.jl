@@ -65,6 +65,30 @@ end
     @test norm(steps[1] - steps[2]) < 1e-10*Δ
     @test norm(steps[1] - steps[3]) < 1e-10*Δ
 
+    # with bound=:coordinates the region bounds the Krylov coordinates, the step in the preconditioned
+    # variable: ‖M δx‖ = Δ, the step is the dense one of that problem, and no Gram matrix is asked for
+    x = zeros(n)
+    t = Trace()
+    nkroot!(F!, A, x; precond=M, bound=:coordinates, Δ=Δ, Δmax=Δ, maxiter=1, krylov_tol=1e-12,
+            krylov_dim=n, verbose=false, callback=t)
+    u = NKRoots._hookstep(svd(A ./ M.d'), c, Δ)[1]
+    @test abs(norm(M.d .* x) - Δ) < 1e-10*Δ
+    @test abs(norm(x) - Δ) > 1e-3*Δ
+    @test norm(x - u ./ M.d) < 1e-8*Δ
+    @test all(==(0), t.grams)
+    @test_throws ArgumentError nkroot!(F!, A, zeros(n); bound=:other, verbose=false)
+
+    # the callback is told the condition number of the vectors M⁻¹ qⱼ and the directions cut: none
+    # at the start, at least one after a step with the vectors kept, one with no metric
+    for (bound, least) in ((:step, 1.0), (:coordinates, 1.0))
+        seen = Tuple{Float64, Int}[]
+        nkroot!(F!, A, zeros(n); precond=M, flexible=true, bound=bound, Δ=Δ, Δmax=Δ, maxiter=1, krylov_tol=1e-12,
+                krylov_dim=n, verbose=false, callback=info -> (push!(seen, (info.condition, info.lost)); false))
+        @test isnan(seen[1][1])
+        @test seen[2][1] >= least && seen[2][2] == 0
+        bound === :coordinates && @test seen[2][1] == 1.0
+    end
+
     # with M = A the Krylov space has one vector and the Newton step solves the problem
     x   = zeros(n)
     k   = Int[]
@@ -196,4 +220,21 @@ end
     @test trace.res[end] == out.res
     @test trace.x[end] == x
     @test all(issorted, (trace.products, trace.residuals, trace.time))
+
+    # ---- the cosine of the angle between each move of the iterate and the move before: NaN at the
+    #      start and at the first iteration, then that of the moves between the kept iterates, for
+    #      the classical rule, which accepts its last trial, and for the scans, which keep the
+    #      accepted point apart and may try other steps after it ----
+    for (trust, scan) in ((:classical, :greedy), (:scan, :greedy), (:scan, :longest))
+        t     = Trace(keep=true)
+        out   = nkroot!(broyden!, fill(-1.0, 50); trust=trust, scan=scan, Δ=0.1, maxiter=50, krylov_tol=1e-6,
+                        verbose=false, callback=t)
+        moves = [t.x[k + 1] - t.x[k] for k in 1:(length(t) - 1)]
+        angle = [dot(moves[k], moves[k - 1]) / (norm(moves[k]) * norm(moves[k - 1])) for k in 2:length(moves)]
+        @test out.status == :converged
+        @test length(t.cosine) == length(t)
+        @test isnan(t.cosine[1]) && isnan(t.cosine[2])
+        @test t.cosine[3:end] ≈ angle
+        @test minimum(angle) < 0.99 # the moves turn: the test is not one of parallel steps
+    end
 end
