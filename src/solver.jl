@@ -76,8 +76,8 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   accepted, by the hookstep and by backtracking.
 - The search stops when `‖r‖ < tol`, after `maxiter` iterations, when no step is accepted, or when
   `callback(info)` returns `true`, called at the start and after every iteration with
-  `info = (; iter, x, res, evaluations, krylov, step, radius, steplength, fraction, ratio, rejected,
-  trials, globalisation, condition, lost)`:
+  `info = (; iter, x, res, evaluations, krylov, step, radius, steplength, fraction, cosine, ratio,
+  rejected, trials, globalisation, condition, lost)`:
   the cumulative counts of the calls of the arguments (residuals, Jacobian products, preconditioner
   applications, moves of `J` and of `M`, calls of `gram`, and every call of `F`, those of a Jacobian
   built by NKRoots.jl included), the
@@ -86,7 +86,10 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   shortened by backtracking, the radius of the accepted step (its length without a trust region),
   its length, the fraction of the GMRES step that it is (its length over that of the GMRES step: 1
   for a `"newton"` step, the λ of backtracking, below 1 for a hookstep unless the geodesic
-  acceleration lengthens it; `NaN` at the start), its ratio, the number of rejected trials, the
+  acceleration lengthens it; `NaN` at the start), the cosine of the angle between the move of `x`
+  and the move of the iteration before, ⟨δxₖ, δxₖ₋₁⟩/(‖δxₖ‖ ‖δxₖ₋₁‖) in the `dot` and `norm` of
+  the vectors (near 1 when the steps line up, near -1 when they turn back; `NaN` at the start and
+  at the first iteration), its ratio, the number of rejected trials, the
   radius and ratio of every trial but the accepted one, the keyword `globalisation`, the
   condition number of the vectors `M⁻¹ qⱼ` scaled to unit length, as the metric of the step sees
   it (1 without a metric, `NaN` at the start), and the number of its directions cut as set by
@@ -163,7 +166,7 @@ function nkroot!(F!, J, x; precond=nothing,
     verbose && _print_header(io)
     verbose && _print_row(io, 0, res, NaN, region ? Δ : NaN, NaN, NaN, 0, NaN, "", 0)
     stop = callback((; iter, x, res, evaluations=evaluations(), krylov=Float64[], step="", radius=Δ,
-                       steplength=NaN, fraction=NaN, ratio=NaN, rejected=0,
+                       steplength=NaN, fraction=NaN, cosine=NaN, ratio=NaN, rejected=0,
                        trials=Tuple{Float64, Float64}[], globalisation, condition=NaN, lost=0))
 
     while iter < maxiter
@@ -195,6 +198,14 @@ function nkroot!(F!, J, x; precond=nothing,
         Δ      = t.Δ
         t.accepted || (status = :collapsed; break)
 
+        # ---- the cosine of the angle between the move of x and the move of the iteration before, in the dot
+        #      of the vectors: near 1 when the steps line up, near -1 when they turn back. The move is taken
+        #      from the points, whatever rule made it; the one before is kept in ws.δp, and ws.δx is free
+        #      until the trials of the next iteration ----
+        ws.δx .= t.x .- x
+        cosine = iter == 1 ? NaN : dot(ws.δx, ws.δp) / (norm(ws.δx) * norm(ws.δp))
+        ws.δp .= ws.δx
+
         # ---- the new point ----
         x       .= t.x
         r       .= t.r
@@ -211,7 +222,7 @@ function nkroot!(F!, J, x; precond=nothing,
         verbose && _print_row(io, iter, res, steplength, region ? Δ : NaN, fraction, t.ρ, model.dim,
                               model.krylov[end], t.kind, rejected)
         stop = callback((; iter, x, res, evaluations=evaluations(), krylov=model.krylov, step=t.kind,
-                           radius=t.used, steplength, fraction, ratio=t.ρ, rejected,
+                           radius=t.used, steplength, fraction, cosine, ratio=t.ρ, rejected,
                            trials=t.trials, globalisation, condition=model.condition, lost=model.lost))
     end
 
@@ -248,6 +259,7 @@ _workspace(x) = (r  = similar(x), # residual at x
                  w  = similar(x), # M⁻¹ v inside the Arnoldi operator
                  zw = similar(x), # M⁻¹ v of flexible GMRES
                  δx = similar(x), # step
+                 δp = similar(x), # step of the iteration before, for the cosine of their angle
                  xn = similar(x), # trial point x + δx
                  xb = similar(x), # best trial point of a scan
                  rb = similar(x), # and its residual

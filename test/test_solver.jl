@@ -220,4 +220,21 @@ end
     @test trace.res[end] == out.res
     @test trace.x[end] == x
     @test all(issorted, (trace.products, trace.residuals, trace.time))
+
+    # ---- the cosine of the angle between each move of the iterate and the move before: NaN at the
+    #      start and at the first iteration, then that of the moves between the kept iterates, for
+    #      the classical rule, which accepts its last trial, and for the scans, which keep the
+    #      accepted point apart and may try other steps after it ----
+    for (trust, scan) in ((:classical, :greedy), (:scan, :greedy), (:scan, :longest))
+        t     = Trace(keep=true)
+        out   = nkroot!(broyden!, fill(-1.0, 50); trust=trust, scan=scan, Δ=0.1, maxiter=50, krylov_tol=1e-6,
+                        verbose=false, callback=t)
+        moves = [t.x[k + 1] - t.x[k] for k in 1:(length(t) - 1)]
+        angle = [dot(moves[k], moves[k - 1]) / (norm(moves[k]) * norm(moves[k - 1])) for k in 2:length(moves)]
+        @test out.status == :converged
+        @test length(t.cosine) == length(t)
+        @test isnan(t.cosine[1]) && isnan(t.cosine[2])
+        @test t.cosine[3:end] ≈ angle
+        @test minimum(angle) < 0.99 # the moves turn: the test is not one of parallel steps
+    end
 end
