@@ -28,6 +28,10 @@ after every iteration it records
   step. With backtracking it is the λ by which the GMRES step was shortened, the cap of `Δmax`
   included. For a `"hook"` step it is below 1, unless the geodesic acceleration, which is part of
   the step and of its length, makes it longer (`NaN` at the start);
+- `cosine`, the cosine of the angle between the move of the iterate and the move of the iteration
+  before, ⟨δxₖ, δxₖ₋₁⟩/(‖δxₖ‖ ‖δxₖ₋₁‖) in the `dot` and `norm` of the vectors. It is near 1 when
+  successive steps line up, as in a slow crawl along a valley of `‖F‖`, and near -1 when they turn
+  back and forth (`NaN` at the start and at the first iteration);
 - `radius`, the trust-region radius with which the accepted step was computed. A `"newton"` step
   is shorter than its radius, a `"hook"` step is as long. Without a trust region, with
   `globalisation=:backtracking` or `:none`, it is the length of the step again. At the start it
@@ -77,6 +81,7 @@ struct Trace
                     radius::Vector{Float64}                         # radius of the accepted step
                 steplength::Vector{Float64}                         # length of the accepted step
                   fraction::Vector{Float64}                         # its length over that of the GMRES step
+                    cosine::Vector{Float64}                         # cosine of its angle with the step before
                      ratio::Vector{Float64}                         # actual over predicted reduction of ‖r‖²
                   rejected::Vector{Int}                             # trials with a ratio below eta
                     trials::Vector{Vector{Tuple{Float64, Float64}}} # radius and ratio of the other trials
@@ -97,6 +102,7 @@ struct Trace
                                     Int[],
                                     Vector{Float64}[],
                                     String[],
+                                    Float64[],
                                     Float64[],
                                     Float64[],
                                     Float64[],
@@ -128,6 +134,7 @@ function (trace::Trace)(info::NamedTuple)
     push!(trace.radius,         info.radius)
     push!(trace.steplength,     info.steplength)
     push!(trace.fraction,       info.fraction)
+    push!(trace.cosine,         info.cosine)
     push!(trace.ratio,          info.ratio)
     push!(trace.rejected,       info.rejected)
     push!(trace.trials,         copy(info.trials))

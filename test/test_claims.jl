@@ -328,7 +328,7 @@ end
 
     @testset "a Jacobian that vanishes ends the search, at any radius" begin
         flat!(out, x) = (out[1] = x[1]^2 + 1; out)
-        for Δ in (1.0, Inf), trust in (:classical, :scan)
+        for Δ in (1.0, Inf), trust in (:classical, :delayed, :scan)
             @test search(flat!, [0.0]; jacobian=:ad, Δ=Δ, Δmax=Δ, trust=trust).out.status === :collapsed
         end
     end
@@ -395,11 +395,12 @@ end
     end
     run(; kw...) = search(valley!, [-1.0, 1.1]; jacobian=:ad, Δ=1.0, tol=1e-12, maxiter=500, kw...)
     classical = run(trust=:classical)
+    delayed   = run(trust=:delayed)
     longest   = run(trust=:scan, scan=:longest)
     greedy    = run(trust=:scan, scan=:greedy)
 
     @testset "the root is the origin, and every rule finds it" begin
-        for s in (classical, longest, greedy)
+        for s in (classical, delayed, longest, greedy)
             @test s.out.status === :converged
             @test norm(s.x) < 1e-8 # ‖F‖ < 10⁻¹² holds within 10⁻⁹ of the root, along the shear
         end
@@ -428,6 +429,29 @@ end
     @testset "the greedy scan crawls too, at more than ten times the residuals" begin
         @test greedy.out.iter > 200
         @test greedy.trace.residuals[end] > 10 * classical.trace.residuals[end]
+    end
+
+    @testset "trust=:delayed does not crawl: a dozen steps, at less than a fifth of the residuals" begin
+        @test delayed.out.iter <= 15
+        @test delayed.trace.residuals[end] < classical.trace.residuals[end] / 5
+        @test delayed.trace.products[end] < classical.trace.products[end] / 5
+    end
+
+    @testset "its radius narrows by 1.5 at a rejected trial and widens by 5 after an accepted step" begin
+        radius   = delayed.trace.radius
+        rejected = delayed.trace.rejected
+
+        # ---- the first trial, at the radius 1, is refused once ----
+        @test rejected[2] == 1 && radius[2] ≈ 1/1.5
+
+        # ---- with no trial refused, the radius of a step is five times that of the step before ----
+        clean = [k for k in 2:(length(radius) - 1) if rejected[k + 1] == 0]
+        @test length(clean) >= 3
+        @test all(radius[k + 1] ≈ 5*radius[k] for k in clean)
+    end
+
+    @testset "trust takes one of its three rules" begin
+        @test_throws ArgumentError run(trust=:slow)
     end
 end
 

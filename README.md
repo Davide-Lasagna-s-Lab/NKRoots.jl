@@ -13,12 +13,15 @@ The package has four parts, and this page follows them.
 - **The interface.** One function, `nkroot!`. The Jacobian is a finite difference, dual numbers or
   an operator of your own.
 - **Globalisation.** Classical Newton, backtracking along the Newton step, or a trust region in the
-  Krylov space, the hookstep. The radius of the trust region follows the classical rule or one of
-  two scans, and the hookstep can carry a second-order correction, the geodesic acceleration.
+  Krylov space, the hookstep. The radius of the trust region follows the classical rule, a rule that
+  widens it fast and narrows it slowly, or one of two scans, and the hookstep can carry a second-order correction, the geodesic acceleration.
 - **Preconditioning.** A right preconditioner, fixed or moved with the point, with the trust region
   kept on the step in `x`. Flexible GMRES is at hand for preconditioners that stretch a few
   directions.
-- **Tracing.** A callback at every iteration, and `Trace`, which records what a search does.
+- **Tracing.** A callback at every iteration, and `Trace`, which records what a search does, step by
+  step: the residual, the length of each step against the GMRES step, its ratio, and the angle
+  between successive steps, which tells a slow crawl along a valley from a search that turns back
+  and forth.
 
 Two larger examples from fluid dynamics follow, and then the mathematics of the method.
 
@@ -275,7 +278,7 @@ The step, in [Globalisation](#globalisation).
 | `eta` | `1e-3` | smallest ratio of the actual to the predicted reduction of $\lVert F\rVert^2$ for a step to be accepted | hookstep, backtracking |
 | `Δmax` | `Inf` | largest radius, and largest step of backtracking | hookstep, backtracking |
 | `Δ` | `1e-2` | first radius of the trust region, capped by `Δmax` | hookstep |
-| `trust` | `:classical` | `:classical` or `:scan`, the rule of the radius | hookstep |
+| `trust` | `:classical` | `:classical`, `:delayed` or `:scan`, the rule of the radius | hookstep |
 | `scan` | `:greedy` | `:greedy` or `:longest`, the trial that a scan keeps | hookstep with `trust=:scan` |
 | `acceleration` | `:none` | `:none` or `:geodesic`, the second-order correction | hookstep |
 | `alpha` | `0.75` | longest acceleration accepted, relative to the velocity | `acceleration=:geodesic` |
@@ -933,7 +936,11 @@ Script: [`examples/preconditioner/preconditioner.jl`](examples/preconditioner/pr
 ### The trace
 
 A `Trace` is a callback that records the search. Pass it as `callback`, and read its fields
-afterwards. `Trace(keep=true)` also keeps a copy of every iterate.
+afterwards. `Trace(keep=true)` also keeps a copy of every iterate. The fields tell how a search
+moves as well as where it goes. A search that crawls along a narrow valley of $\lVert F\rVert$
+takes steps much shorter than the GMRES step (`fraction` well below one) that line up with each
+other (`cosine` near one), whereas one that has run into a local minimum of $\lVert F\rVert$
+takes steps that turn back and forth (`cosine` near minus one) while its radius shrinks.
 
 ```julia
 trace = Trace(keep=true)
@@ -1003,6 +1010,7 @@ follow the iterations.
 | `step` | the kind of the accepted step, `"newton"`, `"hook"` or `"line"`. Empty at the start |
 | `steplength` | the length $\lVert\delta x\rVert$ of the accepted step, in the `norm` of the vectors, also with a preconditioner. `NaN` at the start |
 | `fraction` | the length of the accepted step over that of the GMRES step of the iteration. One for a `"newton"` step, the factor of backtracking for a `"line"` step. `NaN` at the start |
+| `cosine` | the cosine of the angle between the move of the iterate and the move of the iteration before, $\langle\delta x_k, \delta x_{k-1}\rangle/(\lVert\delta x_k\rVert\,\lVert\delta x_{k-1}\rVert)$ in the `dot` and `norm` of the vectors. Near one when successive steps line up, near minus one when they turn back. `NaN` at the start and at the first iteration |
 | `radius` | the trust-region radius with which the accepted step was computed. A `"newton"` step is shorter than its radius, a `"hook"` step is as long. Without a trust region it is the length of the step again. At the start it is the first radius `Δ` |
 | `ratio` | the actual over the predicted reduction of $\lVert F\rVert^2$ of the accepted step. `NaN` at the start |
 | `trials` | the other trials of the iteration, in the order they were made, each as the pair of its radius and its ratio |
@@ -1064,7 +1072,7 @@ iteration, with a named tuple `info`, and it stops the search by returning `true
 |---|---|
 | `iter`, `x`, `res` | the iteration, the current point (not a copy) and the residual norm |
 | `evaluations` | a named tuple of the cumulative counts, `residuals`, `products`, `preconditioner`, `jacobian_updates`, `preconditioner_updates`, `grams` and `function_calls` |
-| `krylov`, `step`, `radius`, `steplength`, `fraction`, `ratio`, `rejected`, `trials`, `globalisation` | as the fields of `Trace` |
+| `krylov`, `step`, `radius`, `steplength`, `fraction`, `cosine`, `ratio`, `rejected`, `trials`, `globalisation` | as the fields of `Trace` |
 
 To record and stop in the same search, call the trace inside the callback. The table can go to a
 file with `io`, or be silenced with `verbose=false`.

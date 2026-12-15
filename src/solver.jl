@@ -35,7 +35,7 @@
 export nkroot!
 
 """
-    nkroot!(F!, J, x; precond=nothing, flexible=false, krylov_dim=50, krylov_tol=1e-3,
+    nkroot!(F!, J, x; precond=nothing, flexible=false, bound=:step, krylov_dim=50, krylov_tol=1e-3,
             globalisation=:hookstep, trust=:classical, scan=:greedy, acceleration=:none, alpha=0.75,
             Δ=1e-2, Δmax=Inf, eta=1e-3, maxiter=20, tol=1e-10, verbose=true, io=stdout,
             callback=info -> false)
@@ -54,12 +54,17 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   and its length come from them, at the cost of one more vector per Krylov dimension and with no
   `gram`. Use it with a preconditioner that solves a few directions exactly, which stretches some
   `M⁻¹ qⱼ` far beyond the others: a Gram matrix loses the short ones.
+- `bound=:step` makes the trust region bound the step in `x`; `bound=:coordinates` makes it bound
+  the Krylov coordinates of the step, its length in the preconditioned variable `M δx`. The
+  vectors `M⁻¹ qⱼ` are then neither kept nor passed to `gram`, and the region is stretched in `x`
+  along the directions that `M⁻¹` stretches. Without a preconditioner the two are the same.
 - `krylov_dim`, `krylov_tol`: largest dimension of the Krylov space, and relative residual of the
   GMRES solution of the Newton system at which it stops growing.
 - `globalisation=:hookstep` restricts the step to a trust region; `:backtracking` halves the GMRES
   step until its ratio exceeds `eta`; `:none` takes the GMRES step as it is, classical Newton.
 - `trust=:classical` moves the radius of the hookstep after each trial by its ratio, the classical
-  rule; `trust=:scan` chooses the radius among several trials in the same Krylov space: the one of
+  rule; `trust=:delayed` widens it five times after every accepted step and narrows it by 1.5 after
+  a rejected one, the delayed gratification of Transtrum and Sethna (2012); `trust=:scan` chooses the radius among several trials in the same Krylov space: the one of
   smallest residual among thirteen radii, `scan=:greedy`, or the largest radius whose step has a
   ratio above `eta`, found to a factor √2 by expansion and bisection, `scan=:longest`. The longest
   step may lower the residual less now and leave room for longer steps after it.
@@ -71,8 +76,8 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   accepted, by the hookstep and by backtracking.
 - The search stops when `‖r‖ < tol`, after `maxiter` iterations, when no step is accepted, or when
   `callback(info)` returns `true`, called at the start and after every iteration with
-  `info = (; iter, x, res, evaluations, krylov, step, radius, steplength, fraction, ratio, rejected,
-  trials, globalisation)`:
+  `info = (; iter, x, res, evaluations, krylov, step, radius, steplength, fraction, cosine, ratio,
+  rejected, trials, globalisation, condition, lost)`:
   the cumulative counts of the calls of the arguments (residuals, Jacobian products, preconditioner
   applications, moves of `J` and of `M`, calls of `gram`, and every call of `F`, those of a Jacobian
   built by NKRoots.jl included), the
@@ -81,9 +86,15 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   shortened by backtracking, the radius of the accepted step (its length without a trust region),
   its length, the fraction of the GMRES step that it is (its length over that of the GMRES step: 1
   for a `"newton"` step, the λ of backtracking, below 1 for a hookstep unless the geodesic
-  acceleration lengthens it; `NaN` at the start), its ratio, the number of rejected trials, the
-  radius and ratio of every trial but the accepted one, and the keyword `globalisation`. A
-  [`Trace`](@ref) records them.
+  acceleration lengthens it; `NaN` at the start), the cosine of the angle between the move of `x`
+  and the move of the iteration before, ⟨δxₖ, δxₖ₋₁⟩/(‖δxₖ‖ ‖δxₖ₋₁‖) in the `dot` and `norm` of
+  the vectors (near 1 when the steps line up, near -1 when they turn back; `NaN` at the start and
+  at the first iteration), its ratio, the number of rejected trials, the
+  radius and ratio of every trial but the accepted one, the keyword `globalisation`, the
+  condition number of the vectors `M⁻¹ qⱼ` scaled to unit length, as the metric of the step sees
+  it (1 without a metric, `NaN` at the start), and the number of its directions cut as set by
+  rounding. With `bound=:coordinates` the radius and the lengths are those of the coordinates. A
+  [`Trace`](@ref) records all but the last two.
 - With `verbose=true` a table is printed, one row per iteration, with the same columns for every
   globalisation: `‖F‖`, the length `‖δx‖` of the accepted step, the radius `Δ` of the trust region
   after the iteration (blank without a trust region), the fraction `λ`, the ratio `ρ`, the
@@ -94,6 +105,7 @@ The vectors must broadcast and support `similar`, `dot` and `norm`.
 """
 function nkroot!(F!, J, x; precond=nothing,
                            flexible::Bool=false,
+                           bound::Symbol=:step,
                            krylov_dim::Int=50,
                            krylov_tol::Real=1e-3,
                            globalisation::Symbol=:hookstep,
@@ -111,10 +123,12 @@ function nkroot!(F!, J, x; precond=nothing,
                            callback=info->false)
 
     # ---- input checks ----
+    bound in (:step, :coordinates) ||
+        throw(ArgumentError("bound must be :step or :coordinates"))
     globalisation in (:hookstep, :backtracking, :none) ||
         throw(ArgumentError("globalisation must be :hookstep, :backtracking or :none"))
-    trust in (:classical, :scan) ||
-        throw(ArgumentError("trust must be :classical or :scan"))
+    trust in (:classical, :delayed, :scan) ||
+        throw(ArgumentError("trust must be :classical, :delayed or :scan"))
     scan in (:greedy, :longest) ||
         throw(ArgumentError("scan must be :greedy or :longest"))
     acceleration in (:none, :geodesic) ||
@@ -152,8 +166,8 @@ function nkroot!(F!, J, x; precond=nothing,
     verbose && _print_header(io)
     verbose && _print_row(io, 0, res, NaN, region ? Δ : NaN, NaN, NaN, 0, NaN, "", 0)
     stop = callback((; iter, x, res, evaluations=evaluations(), krylov=Float64[], step="", radius=Δ,
-                       steplength=NaN, fraction=NaN, ratio=NaN, rejected=0,
-                       trials=Tuple{Float64, Float64}[], globalisation))
+                       steplength=NaN, fraction=NaN, cosine=NaN, ratio=NaN, rejected=0,
+                       trials=Tuple{Float64, Float64}[], globalisation, condition=NaN, lost=0))
 
     while iter < maxiter
         stop && (status = :stopped; break)
@@ -166,9 +180,11 @@ function nkroot!(F!, J, x; precond=nothing,
         precond === nothing || (update!(precond, x); counts[5] += 1)
         model = _model(r, ws, product!, precondition!; precond=precond,
                                                         flexible=flexible,
+                                                        bound=bound,
                                                         krylov_dim=krylov_dim,
                                                         krylov_tol=krylov_tol)
-        precond === nothing || flexible || (counts[3] += _gram_applications(precond, model.dim); counts[6] += 1)
+        precond === nothing || flexible || bound === :coordinates ||
+            (counts[3] += _gram_applications(precond, model.dim); counts[6] += 1)
 
         # ---- the step, by the rule of the globalisation ----
         trial! = (y, μ) -> _trial!(residual!, model, ws, x, r, res, y, μ; accelerate=acceleration === :geodesic,
@@ -181,6 +197,14 @@ function nkroot!(F!, J, x; precond=nothing,
                                              Δmin=eps() * (1 + norm(x)))
         Δ      = t.Δ
         t.accepted || (status = :collapsed; break)
+
+        # ---- the cosine of the angle between the move of x and the move of the iteration before, in the dot
+        #      of the vectors: near 1 when the steps line up, near -1 when they turn back. The move is taken
+        #      from the points, whatever rule made it; the one before is kept in ws.δp, and ws.δx is free
+        #      until the trials of the next iteration ----
+        ws.δx .= t.x .- x
+        cosine = iter == 1 ? NaN : dot(ws.δx, ws.δp) / (norm(ws.δx) * norm(ws.δp))
+        ws.δp .= ws.δx
 
         # ---- the new point ----
         x       .= t.x
@@ -198,8 +222,8 @@ function nkroot!(F!, J, x; precond=nothing,
         verbose && _print_row(io, iter, res, steplength, region ? Δ : NaN, fraction, t.ρ, model.dim,
                               model.krylov[end], t.kind, rejected)
         stop = callback((; iter, x, res, evaluations=evaluations(), krylov=model.krylov, step=t.kind,
-                           radius=t.used, steplength, fraction, ratio=t.ρ, rejected,
-                           trials=t.trials, globalisation))
+                           radius=t.used, steplength, fraction, cosine, ratio=t.ρ, rejected,
+                           trials=t.trials, globalisation, condition=model.condition, lost=model.lost))
     end
 
     res < tol && (status = :converged)
@@ -235,6 +259,7 @@ _workspace(x) = (r  = similar(x), # residual at x
                  w  = similar(x), # M⁻¹ v inside the Arnoldi operator
                  zw = similar(x), # M⁻¹ v of flexible GMRES
                  δx = similar(x), # step
+                 δp = similar(x), # step of the iteration before, for the cosine of their angle
                  xn = similar(x), # trial point x + δx
                  xb = similar(x), # best trial point of a scan
                  rb = similar(x), # and its residual

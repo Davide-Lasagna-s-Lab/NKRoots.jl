@@ -26,6 +26,11 @@
 # is scaled to unit diagonal before its root is taken, but some directions are still lost
 # (hookstep.jl), and `flexible=true` keeps them. A preconditioner that can give R without forming
 # G returns it from `gram`, and loses nothing either.
+#
+# With `bound=:coordinates` the trust region bounds the Krylov coordinates instead, ‖y‖ ≤ Δ, the
+# length of the step in the preconditioned variable M δx. No vector zⱼ and no Gram matrix is then
+# needed: (3) is solved as it stands and the step is M⁻¹ (Qₙ y). The region is a ball in M δx, so
+# that in x it is stretched along the directions that M⁻¹ stretches.
 
 # The model of (1) at the residual r, in the vectors and the bases of the workspace ws, with the
 # counted products by J and applications of M⁻¹. It returns
@@ -36,21 +41,25 @@
 #   damped(μ, c)   the coordinates z of the solution of (HᵀH + μ I) z = Hᵀ c in the metric of the step,
 #                  for the coordinates c of a vector on the Arnoldi basis Qₙ₊₁,
 #   jv!(out, y)    the product of J and the step of coordinates y, Qₙ₊₁ H y, with no product with J,
-#   len(y)         the length of the step of coordinates y,
+#   len(y)         the length of the step of coordinates y, as the trust region measures it,
 #   move!(out, y)  that step, into out,
-#   predicted(y)   the reduction of ‖r‖² that the model predicts for it, β² - ‖g - H y‖².
-function _model(r, ws, product!, precondition!; precond, flexible, krylov_dim, krylov_tol)
+#   predicted(y)   the reduction of ‖r‖² that the model predicts for it, β² - ‖g - H y‖²,
+#   condition      the condition number of the vectors zⱼ = M⁻¹ qⱼ scaled to unit length, as the
+#                  metric of the step sees it, 1 without a metric,
+#   lost           the directions of the metric cut as set by rounding.
+function _model(r, ws, product!, precondition!; precond, flexible, bound, krylov_dim, krylov_tol)
     # ---- the right-hand side of (1) ----
     ws.b .= .-r
     β     = norm(ws.b)
 
-    # ---- the operator of the Arnoldi iteration, J or J M⁻¹ ----
+    # ---- the operator of the Arnoldi iteration, J or J M⁻¹, which keeps the vectors zⱼ if asked ----
     empty!(ws.Q)
     empty!(ws.W)
-    Rc = Vector{Float64}[]    # flexible: the columns of R, upper triangular
-    A! = precond === nothing ? product! :
-         flexible            ? (out, v) -> _flexible!(out, product!, precondition!, v, ws.W, Rc, ws.zw) :
-                               (out, v) -> product!(out, precondition!(ws.w, v))
+    Rc   = Vector{Float64}[]    # flexible: the columns of R, upper triangular
+    kept = precond !== nothing && flexible && bound === :step
+    A!   = precond === nothing ? product! :
+           kept                ? (out, v) -> _flexible!(out, product!, precondition!, v, ws.W, Rc, ws.zw) :
+                                 (out, v) -> product!(out, precondition!(ws.w, v))
 
     # ---- the Krylov space, one Arnoldi step at a time ----
     arn    = ArnoldiIteration(A!, ws.Q, copy(ws.b))
@@ -75,10 +84,11 @@ function _model(r, ws, product!, precondition!; precond, flexible, krylov_dim, k
     Hn     = arn.H        # the final H, not captured while the loop grows it
     m      = size(Hn, 2)
     ϵ      = 100 * eps(Float64)
-    R      = precond === nothing || !flexible ? nothing :
-             UpperTriangular([i <= j ? Rc[j][i] : 0.0 for i in 1:m, j in 1:m])
-    Rm, Ri = precond === nothing ? (I, I) :
-             flexible            ? _root(R, ϵ) : _root(_metric(gram(precond, view(ws.Q, 1:m))), ϵ)
+    R      = kept ? UpperTriangular([i <= j ? Rc[j][i] : 0.0 for i in 1:m, j in 1:m]) : nothing
+    Rm, Ri, condition, lost =
+             precond === nothing || bound === :coordinates ? (I, I, 1.0, 0) :
+             kept                                          ? _root(R, ϵ) :
+                                                             _root(_metric(gram(precond, view(ws.Q, 1:m))), ϵ)
 
     # ---- the hookstep (3) for any radius, from the SVD of H in the metric of the step ----
     SH = svd(Hn * Ri)
@@ -87,7 +97,7 @@ function _model(r, ws, product!, precondition!; precond, flexible, krylov_dim, k
     jv!(out, y)   = lincomb!(out, ws.Q, Hn * y)
     len(y)        = norm(Rm * y)
     move!(out, y) = precond === nothing ? lincomb!(out, ws.Q, y) :
-                    flexible            ? lincomb!(out, ws.W, R * y) :
+                    kept                ? lincomb!(out, ws.W, R * y) :
                                           precondition!(out, lincomb!(ws.z, ws.Q, y))
     predicted(y)  = β^2 - norm(g - Hn * y)^2
 
@@ -98,5 +108,7 @@ function _model(r, ws, product!, precondition!; precond, flexible, krylov_dim, k
             jv!       = jv!,
             len       = len,
             move!     = move!,
-            predicted = predicted)
+            predicted = predicted,
+            condition = condition,
+            lost      = lost)
 end
