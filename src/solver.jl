@@ -67,7 +67,7 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   Sethna (2012), a/2 with a the damped solution of J a = -F''[v, v], at one more residual per
   trial and no product with `J`; a trial is rejected if ‖a‖ > `alpha` ‖v‖. It needs the hookstep.
 - `Δ`, `Δmax`: initial and largest trust-region radius; `Δmax` also caps the step of backtracking.
-  `eta`: smallest ratio of the actual to the predicted reduction of `‖r‖²` for a step to be
+- `eta`: smallest ratio of the actual to the predicted reduction of `‖r‖²` for a step to be
   accepted, by the hookstep and by backtracking.
 - The search stops when `‖r‖ < tol`, after `maxiter` iterations, when no step is accepted, or when
   `callback(info)` returns `true`, called at the start and after every iteration with
@@ -108,7 +108,7 @@ function nkroot!(F!, J, x; precond=nothing,
                            tol::Real=1e-10,
                            verbose::Bool=true,
                            io::IO=stdout,
-                           callback=info -> false)
+                           callback=info->false)
 
     # ---- input checks ----
     globalisation in (:hookstep, :backtracking, :none) ||
