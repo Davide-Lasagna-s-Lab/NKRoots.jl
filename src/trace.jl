@@ -33,7 +33,7 @@ after every iteration it records
   successive steps line up, as in a slow crawl along a valley of `‖F‖`, and near -1 when they turn
   back and forth (`NaN` at the start and at the first iteration);
 - `radius`, the trust-region radius with which the accepted step was computed. A `"newton"` step
-  is shorter than its radius, a `"hook"` step is as long. Without a trust region, with
+  is no longer than its radius, a `"hook"` step is as long. Without a trust region, with
   `globalisation=:backtracking` or `:none`, it is the length of the step again. At the start it
   is the initial radius `Δ`;
 - `globalisation`, the keyword `globalisation` of the search that made the record;
@@ -45,8 +45,8 @@ after every iteration it records
   step is then the fraction `2^-length(trials)` of the GMRES step, which is `fraction`, unless
   `Δmax` has capped it first;
 - `rejected`, the number of those trials with a ratio not above `eta`. It is `length(trials)` with
-  backtracking and with `trust=:classical`. With `trust=:scan` some trials are good steps that
-  were not chosen, and it is smaller;
+  backtracking, `trust=:classical` and `trust=:delayed`. With `trust=:scan` and `trust=:dennis`
+  some trials are good steps that were not chosen, and it is smaller;
 - `x`, a copy of the iterate, only with `keep=true`.
 
 Printed, a trace is a table with one row per record, with the columns `‖F‖`, `‖δx‖` for

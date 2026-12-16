@@ -156,12 +156,12 @@ end
 # that has the value, the slope gᵀs and the trial of f, kept between a tenth and a half of the radius
 # (step 9b). An accepted hookstep on the boundary doubles the radius within the Newton step when the
 # model has predicted Δf to a tenth, |Δf_pred - Δf| ≤ |Δf|/10, or f has fallen more than the slope
-# says, Δf ≤ gᵀs, unless a trial of this Newton step has been rejected; the doubled trial is kept if
-# it is accepted and lower, and otherwise the trial before it, with the radius halved (steps 9a and
-# 9c). Once a trial is kept, the radius of the next Newton step halves if Δf ≥ Δf_pred/10, doubles if
-# Δf ≤ 3Δf_pred/4 and stays otherwise. A GMRES step inside the region sets the radius to its length
-# (A6.4.2), and the radius never exceeds Δmax, their maxstep. The step thus lengthens only while each
-# longer trial is lower: the doubling is greedy
+# says, Δf ≤ gᵀs, unless a trial of this Newton step has been rejected or the radius is above
+# 0.99 Δmax; the doubled trial is kept if it is accepted and lower, and otherwise the trial before
+# it, with the radius halved (steps 9a and 9c). Once a trial is kept, the radius of the next Newton
+# step halves if Δf ≥ Δf_pred/10, doubles if Δf ≤ 3Δf_pred/4 and stays otherwise. A GMRES step
+# inside the region sets the radius to its length (A6.4.2), and the radius never exceeds Δmax, their
+# maxstep. The step thus lengthens only while each longer trial is lower: the doubling is greedy
 function _dennis(trial!, model, ws, Δ; Δmax, Δmin)
     trials = Tuple{Float64, Float64}[] # radius and ratio of every trial but the one kept
     shrunk = false                     # whether a trial of this Newton step has been rejected

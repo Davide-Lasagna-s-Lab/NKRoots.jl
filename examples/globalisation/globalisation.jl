@@ -1,9 +1,9 @@
 # The globalisations, on one problem. The Bratu problem u'' + exp(u) = 0 with u(0) = u(1) = 0 on 200
 # points, from the guess u = a sin(πx), with the LU factorisation of the second differences as right
 # preconditioner and the Jacobian by dual numbers. The same search runs with classical Newton, with
-# backtracking, with the hookstep and its three rules of the radius, and with the geodesic
-# acceleration. The first part follows the seven searches from a = 10. The second counts, for each
-# method, the guesses a = 1, …, 20 from which it converges.
+# backtracking, with the hookstep and four rules of the radius, and with the geodesic acceleration.
+# The first part follows the eight searches from a = 10. The second counts, for each method, the
+# guesses a = 1, …, 20 from which it converges.
 #
 # Settings: n = 200, krylov_tol = 1e-6, krylov_dim = 50, tol = 1e-8, eta = 1e-3, maxiter = 100,
 # first radius Δ = 1 for the hookstep.
@@ -17,6 +17,7 @@ include(joinpath(@__DIR__, "..", "bratu_problem.jl"))
 methods = [(name="globalisation=:none",                   kw=(globalisation=:none,),                                   color=INK,    style=:dot),
            (name="globalisation=:backtracking",           kw=(globalisation=:backtracking,),                           color=INK,    style=:solid),
            (name="trust=:classical",                      kw=(trust=:classical,),                                      color=BLUE,   style=:solid),
+           (name="trust=:dennis",                         kw=(trust=:dennis,),                                         color=AQUA,   style=:solid),
            (name="trust=:scan, scan=:greedy",             kw=(trust=:scan, scan=:greedy),                              color=YELLOW, style=:solid),
            (name="trust=:scan, scan=:longest",            kw=(trust=:scan, scan=:longest),                             color=ORANGE, style=:solid),
            (name="trust=:classical, acceleration=:geodesic", kw=(trust=:classical, acceleration=:geodesic),            color=BLUE,   style=:dash),
@@ -40,7 +41,7 @@ function search(a; kwargs...)
 end
 
 
-# ---- the seven searches from a = 10 ----
+# ---- the eight searches from a = 10 ----
 println("from the guess 10 sin(πx)")
 runs = map(methods) do m
     s = search(10; m.kw...)

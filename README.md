@@ -14,7 +14,8 @@ The package has four parts, and this page follows them.
   an operator of your own.
 - **Globalisation.** Classical Newton, backtracking along the Newton step, or a trust region in the
   Krylov space, the hookstep. The radius of the trust region follows the classical rule, a rule that
-  widens it fast and narrows it slowly, or one of two scans, and the hookstep can carry a second-order correction, the geodesic acceleration.
+  widens it fast and narrows it slowly, the rule of Dennis and Schnabel or one of two scans, and the
+  hookstep can carry a second-order correction, the geodesic acceleration.
 - **Preconditioning.** A right preconditioner, fixed or moved with the point, with the trust region
   kept on the step in `x`. Flexible GMRES is at hand for preconditioners that stretch a few
   directions.
@@ -275,10 +276,10 @@ The step, in [Globalisation](#globalisation).
 | keyword | default | meaning | used by |
 |---|---|---|---|
 | `globalisation` | `:hookstep` | `:hookstep`, `:backtracking` or `:none` | |
-| `eta` | `1e-3` | smallest ratio of the actual to the predicted reduction of $\lVert F\rVert^2$ for a step to be accepted | hookstep, backtracking |
+| `eta` | `1e-3` | smallest ratio of the actual to the predicted reduction of $\lVert F\rVert^2$ for a step to be accepted | hookstep but `trust=:dennis`, backtracking |
 | `Δmax` | `Inf` | largest radius, and largest step of backtracking | hookstep, backtracking |
 | `Δ` | `1e-2` | first radius of the trust region, capped by `Δmax` | hookstep |
-| `trust` | `:classical` | `:classical`, `:delayed` or `:scan`, the rule of the radius | hookstep |
+| `trust` | `:classical` | `:classical`, `:delayed`, `:dennis` or `:scan`, the rule of the radius | hookstep |
 | `scan` | `:greedy` | `:greedy` or `:longest`, the trial that a scan keeps | hookstep with `trust=:scan` |
 | `acceleration` | `:none` | `:none` or `:geodesic`, the second-order correction | hookstep |
 | `acceleration_space` | `:step` | `:step` or `:own`, the Krylov space in which the acceleration is solved | `acceleration=:geodesic` |
@@ -290,6 +291,7 @@ The preconditioner, in [Preconditioning](#preconditioning).
 |---|---|---|
 | `precond` | `nothing` | right preconditioner `M`, an object with `ldiv!(out, M, v)` |
 | `flexible` | `false` | flexible GMRES, which keeps the vectors $M^{-1}q_j$ |
+| `bound` | `:step` | `:step` or `:coordinates`, what the trust region bounds: the step in `x`, or its Krylov coordinates, the length of $M\delta x$ |
 
 The end of the search and the output, [below](#the-return-value-and-the-end-of-a-search) and in
 [Tracing and callbacks](#tracing-and-callbacks).
@@ -303,8 +305,8 @@ The end of the search and the output, [below](#the-return-value-and-the-end-of-a
 | `io` | `stdout` | where to print it |
 
 A keyword that is not one of the listed symbols throws an `ArgumentError`, and so do
-`acceleration=:geodesic` without the hookstep and `acceleration_space=:own` with
-`bound=:coordinates`.
+`acceleration=:geodesic` without the hookstep or with `trust=:dennis`, and `acceleration_space=:own`
+with `bound=:coordinates`.
 
 ### The return value and the end of a search
 
@@ -408,9 +410,10 @@ available, and the hookstep has variants.
 | `globalisation=:none` | the GMRES step as it is, classical Newton |
 | `globalisation=:backtracking` | the GMRES step, halved until the residual falls enough |
 | `globalisation=:hookstep`, `trust=:classical` | the best step of the Krylov space within a radius, which moves after each trial |
+| `globalisation=:hookstep`, `trust=:dennis` | the same, with the radius of Dennis and Schnabel, doubled within the iteration while the model predicts well |
 | `globalisation=:hookstep`, `trust=:scan`, `scan=:greedy` | the same at thirteen radii, keeping the smallest residual |
 | `globalisation=:hookstep`, `trust=:scan`, `scan=:longest` | the same at the largest radius that still lowers the residual |
-| `acceleration=:geodesic`, with either rule | a hookstep with a second-order correction |
+| `acceleration=:geodesic`, with every rule but `trust=:dennis` | a hookstep with a second-order correction |
 
 All of them build the same Krylov space and differ in the trials they make inside it. A trial costs
 one evaluation of $F$ and no product with the Jacobian.
@@ -433,20 +436,22 @@ settings = (jacobian=:ad, precond=lu(A), krylov_tol=1e-6, tol=1e-8, maxiter=100,
 | `globalisation=:none` | `:maxiter`, $\lVert F\rVert = 4.8\times10^{9}$ | 100 | 101 | 4123 | 4224 |
 | `globalisation=:backtracking` | `:collapsed`, $\lVert F\rVert = 5.6\times10^{3}$ | 32 | 640 | 551 | 1191 |
 | `trust=:classical` | `:converged` | 21 | 24 | 275 | 299 |
+| `trust=:dennis` | `:converged` | 14 | 17 | 181 | 198 |
 | `trust=:scan, scan=:greedy` | `:converged` | 12 | 89 | 143 | 232 |
 | `trust=:scan, scan=:longest` | `:converged` | 40 | 110 | 500 | 610 |
 | `trust=:classical, acceleration=:geodesic` | `:converged` | 18 | 33 | 243 | 276 |
 | `trust=:scan, scan=:longest, acceleration=:geodesic` | `:converged` | 13 | 42 | 153 | 195 |
 
-![The residual of seven searches on the Bratu problem](examples/globalisation/globalisation.png)
+![The residual of eight searches on the Bratu problem](examples/globalisation/globalisation.png)
 
-The outcome depends on the guess, so the script repeats the seven searches from the guesses
+The outcome depends on the guess, so the script repeats the eight searches from the guesses
 $a\sin(\pi x)$ with $a = 1, \dots, 20$.
 
 ```
 globalisation=:none                        10 of 20  ✓✓✓✓✓✓·✓✓··✓··✓·····
 globalisation=:backtracking                10 of 20  ✓✓✓✓✓✓·✓✓··✓··✓·····
 trust=:classical                           20 of 20  ✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓
+trust=:dennis                              20 of 20  ✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓
 trust=:scan, scan=:greedy                  20 of 20  ✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓
 trust=:scan, scan=:longest                 20 of 20  ✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓
 trust=:classical, acceleration=:geodesic   20 of 20  ✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓
@@ -602,6 +607,43 @@ nkroot!(bratu!, guess(); Δ=1.0, settings...)
 Scripts: [`examples/hookstep/hookstep.jl`](examples/hookstep/hookstep.jl),
 [`examples/update_rules/update_rules.jl`](examples/update_rules/update_rules.jl).
 
+### The rule of Dennis and Schnabel
+
+With `trust=:dennis` the radius follows Algorithm A6.4.5 of Dennis and Schnabel [20], with the
+exact hookstep of each radius. A trial is accepted when $f = \tfrac12\lVert F\rVert^2$ falls by at
+least $10^{-4}$ of what its slope predicts,
+
+$$f(x + \delta x) \le f(x) + 10^{-4}\,\nabla f^{\mathsf T}\delta x,$$
+
+and `eta` plays no part. In the ratio this is $\rho \ge 10^{-4}c$, with $c$ the slope over the
+predicted change of $f$, between 1 and 2, and 2 for the GMRES step. Unlike the classical rule, it
+can lengthen the step within the iteration.
+
+| ratio | the trial | the radius |
+|---|---|---|
+| ρ < 10⁻⁴c | rejected, a shorter hookstep is tried | Δ/10 to Δ/2, at the minimum of a quadratic fit of $f$ along the step |
+| 1/1.1 ≤ ρ ≤ 1/0.9 or ρ ≥ c, on the boundary | accepted, and the hookstep of the doubled radius is tried in the same iteration | min(2Δ, `Δmax`) |
+| ρ ≤ 1/10 | accepted | Δ/2 |
+| 1/10 < ρ < 3/4 | accepted | unchanged |
+| ρ ≥ 3/4 | accepted | min(2Δ, `Δmax`) |
+
+The second row applies first, and not after a rejected trial of the same iteration or above
+0.99 `Δmax`. It keeps doubling while the model predicts the fall of $f$ to a tenth, or $f$ falls
+more than its slope says. A doubled trial is kept only if it is accepted and lower than the trial
+before it. Otherwise the search takes the trial before, and the next radius is half the doubled
+one. The step thus lengthens only while each longer trial is lower, at one residual per doubling
+and no product with the Jacobian. A GMRES step inside the trust region sets the radius to its
+length. The geodesic acceleration does not go with this rule.
+[The mathematics](#the-rules-of-the-radius) is below.
+
+On the test problem it converges in 14 iterations and 17 residuals, the fewest residuals of the
+eight searches. No trial is rejected, and two are doubled within their iteration.
+
+```julia
+nkroot!(bratu!, guess(); Δ=1.0, trust=:dennis, settings...)
+# (status = :converged, iter = 14, res = 1.8212370635326622e-10)
+```
+
 ### The scan rules
 
 With `trust=:scan` the radius is chosen among several trials of the same iteration, in the same
@@ -647,11 +689,12 @@ end
 have one root, at the origin, at the vertex of a valley along the parabola $x_2 = x_1^2$. The
 valley is a thousandth wide. Along its floor the linear model sees a straight valley, and a long
 straight step leaves the true one. From `(-1, 1.1)`, with `Δ=1`, `tol=1e-12`, `maxiter=500` and dual
-numbers, the three rules behave as follows.
+numbers, the four rules behave as follows.
 
 | rule | iterations | residuals |
 |---|---:|---:|
 | `trust=:classical` | 210 | 242 |
+| `trust=:dennis` | 154 | 163 |
 | `trust=:scan, scan=:greedy` | 310 | 3977 |
 | `trust=:scan, scan=:longest` | 11 | 20 |
 
@@ -665,7 +708,9 @@ nkroot!(valley!, x; jacobian=:ad, Δ=1.0, tol=1e-12, maxiter=500, trust=:scan, s
 
 The circles are the trust regions of the accepted steps. The classical rule and the greedy scan
 drop to the floor of the valley and then follow it in steps shorter than a hundredth. The longest
-step stays above the floor and crosses the valley in a few steps longer than a tenth.
+step stays above the floor and crosses the valley in a few steps longer than a tenth. The rule of
+Dennis and Schnabel crawls too, in steps of about a hundredth. The lower panels show the residual
+and the radius of the accepted step of the four searches.
 
 Script: [`examples/longest/longest.jl`](examples/longest/longest.jl).
 
@@ -684,7 +729,7 @@ acceleration is solved in the Krylov space of the hookstep, with no product with
 accelerated trial therefore costs two residuals. A trial whose acceleration is longer than `alpha`
 times its velocity is rejected, with `alpha=0.75` by default. The trust region bounds the velocity,
 so an accelerated step can be longer than `Δ`. The GMRES step inside the trust region is not
-accelerated. It works with either rule of the radius, and needs the hookstep.
+accelerated. It works with every rule of the radius but `trust=:dennis`, and needs the hookstep.
 
 The Krylov space of the hookstep is grown from the residual, and holds only a part of
 $F''[v, v]$. An acceleration solved there removes that part of the second-order term and no more.
@@ -729,6 +774,9 @@ The examples of this section suggest the following, and no more than that.
 
 - The hookstep with the classical rule is the default because it converged from every guess of the
   test problem at about one residual per iteration.
+- The rule of Dennis and Schnabel converged from every guess too, and from `a = 10` in fewer
+  iterations and residuals than the classical rule. On the valley it crawls as the classical rule
+  does.
 - Classical Newton and backtracking are the cheapest where they converge. They converged from half
   of the guesses of the test problem.
 - The greedy scan trades residuals for iterations. It suits a cheap residual and an expensive
@@ -1020,7 +1068,7 @@ follow the iterations.
 | `steplength` | the length $\lVert\delta x\rVert$ of the accepted step, in the `norm` of the vectors, also with a preconditioner. `NaN` at the start |
 | `fraction` | the length of the accepted step over that of the GMRES step of the iteration. One for a `"newton"` step, the factor of backtracking for a `"line"` step. `NaN` at the start |
 | `cosine` | the cosine of the angle between the move of the iterate and the move of the iteration before, $\langle\delta x_k, \delta x_{k-1}\rangle/(\lVert\delta x_k\rVert\,\lVert\delta x_{k-1}\rVert)$ in the `dot` and `norm` of the vectors. Near one when successive steps line up, near minus one when they turn back. `NaN` at the start and at the first iteration |
-| `radius` | the trust-region radius with which the accepted step was computed. A `"newton"` step is shorter than its radius, a `"hook"` step is as long. Without a trust region it is the length of the step again. At the start it is the first radius `Δ` |
+| `radius` | the trust-region radius with which the accepted step was computed. A `"newton"` step is no longer than its radius, a `"hook"` step is as long. Without a trust region it is the length of the step again. At the start it is the first radius `Δ` |
 | `ratio` | the actual over the predicted reduction of $\lVert F\rVert^2$ of the accepted step. `NaN` at the start |
 | `trials` | the other trials of the iteration, in the order they were made, each as the pair of its radius and its ratio |
 | `rejected` | the number of those trials with a ratio not above `eta` |
@@ -1035,8 +1083,8 @@ Three remarks on these fields.
 - With backtracking the trials are the steps refused before the accepted one, each half as long as
   the one before, with its length as radius. `fraction` is then `2.0^-length(trials)`, unless
   `Δmax` has capped the first trial. `rejected` is `length(trials)`, as it is with
-  `trust=:classical`. With `trust=:scan` some trials are good steps that were not kept, and
-  `rejected` is smaller.
+  `trust=:classical` and `trust=:delayed`. With `trust=:scan` and `trust=:dennis` some trials are
+  good steps that were not kept, and `rejected` is smaller.
 - The same trace can follow several calls of `nkroot!`. The iteration numbers start again from zero
   with each call.
 
@@ -1518,7 +1566,8 @@ $$\text{predicted} = \beta^2 - \lVert \beta e_1 - H y\rVert^2, \qquad
 \rho = \frac{\text{actual}}{\text{predicted}}. \tag{7}$$
 
 A ratio near one says that the model holds at this distance. A trial is accepted when
-$\rho > \eta$, with $\eta$ the keyword `eta`. The predicted reduction is positive for every step
+$\rho > \eta$, with $\eta$ the keyword `eta`, by every rule but `trust=:dennis`, whose test is
+[below](#the-rules-of-the-radius). The predicted reduction is positive for every step
 considered here, since each has a model residual below $\beta$. With $\eta \ge 0$ an accepted step
 therefore lowers $\lVert F\rVert$, by at least the fraction $\eta$ of what the model promised. A
 ratio that is not a number counts as a rejection. When the Jacobian is singular to rounding the
@@ -1538,6 +1587,36 @@ below $\epsilon_{\text{mach}}(1 + \lVert x\rVert)$. This happens at a local mini
 $\lVert F\rVert$ that is not a root. There $J^{\mathsf T}r = 0$, so the derivative of
 $\lVert F(x + t\delta)\rVert^2$ at $t = 0$, which is $2\,r\cdot J\delta$, vanishes for every
 $\delta$, and no short step lowers the residual by the fraction $\eta$ of a positive prediction.
+
+*The rule of Dennis and Schnabel*, `trust=:dennis`, Algorithm A6.4.5 of [20]. With
+$f = \tfrac12\lVert F\rVert^2$, the slope of $f$ along a trial $\delta$ is
+$r^{\mathsf T}J\delta = -\beta\,(Hy)_1$, by (2) and $r = -\beta q_1$, the change that the model
+predicts is $\Delta f_{\text{pred}} = -\tfrac12\,\text{predicted}$ of (7), and the actual change is
+$\Delta f = \rho\,\Delta f_{\text{pred}}$. A trial is accepted when
+$\Delta f \le 10^{-4}\,r^{\mathsf T}J\delta$. The damped normal equations of the hookstep,
+multiplied by $y$, give $\lVert Hy\rVert^2 \le \beta\,(Hy)_1$, with equality for the GMRES step,
+$\mu = 0$. So $c = r^{\mathsf T}J\delta/\Delta f_{\text{pred}}$ lies between 1 and 2, and the test
+reads $\rho \ge 10^{-4}c$. A rejected trial of length $\ell$ gives the radius at the minimum of the
+quadratic in the length along $\delta$ that has the value of $f$ at the point, its slope and its
+value at the trial,
+
+$$\Delta' = \frac{-\,r^{\mathsf T}J\delta\ \ell}{2\,(\Delta f - r^{\mathsf T}J\delta)},$$
+
+kept between $\Delta/10$ and $\Delta/2$, and the hookstep of $\Delta'$ is tried. A trial that lowers
+$f$, but less than the test asks, has $\Delta' > \ell/2$, and the radius halves. An accepted hookstep
+on the boundary is followed in the same iteration by the hookstep of $\min(2\Delta, \Delta_{\max})$
+when $\lvert\Delta f_{\text{pred}} - \Delta f\rvert \le \lvert\Delta f\rvert/10$, that is
+$1/1.1 \le \rho \le 1/0.9$, or when $\Delta f \le r^{\mathsf T}J\delta$, that is $\rho \ge c$, unless
+a trial of the iteration was rejected or $\Delta > 0.99\,\Delta_{\max}$. The doubled trial is kept if
+it is accepted and lower than the trial before it. Otherwise the trial before is taken, and the next
+radius is half the doubled one. The kept trial gives the next radius, $\Delta/2$ if
+$\rho \le 1/10$, $\min(2\Delta, \Delta_{\max})$ if $\rho \ge 3/4$, and $\Delta$ between, thresholds
+that Dennis and Schnabel call somewhat arbitrary. A GMRES step inside the region first sets the
+radius to its length. Their hookstep is approximate, of a length between $0.75\Delta$ and
+$1.5\Delta$, with the GMRES step taken when it is shorter than $1.5\Delta$. Here the hookstep is
+exact, and the GMRES step is taken when it is shorter than $\Delta$. Their steptol is here the
+collapse of the radius below $\epsilon_{\text{mach}}(1 + \lVert x\rVert)$, and their maxstep is
+$\Delta_{\max}$.
 
 *The greedy scan*, `trust=:scan, scan=:greedy`. From the radius $\Delta$, the hooksteps at the
 radii $\Delta\,2^{j/2}$, $j = -6, \dots, 6$, each capped by $\Delta_{\max}$ and by the length of the
@@ -1619,6 +1698,13 @@ decomposition of $H$ already at hand,
 
 $$z = -V\,\mathrm{diag}\Big(\frac{d_i}{d_i^2 + \mu}\Big)\,U^{\mathsf T}c .$$
 
+With `acceleration_space=:own` the acceleration is sought instead in a Krylov space grown from
+$F''[v, v]$, as that of the step is grown from $r$. Its Arnoldi relation $JQ'_m = Q'_{m+1}H'$, with
+$F''[v, v] = -\beta' q'_1$, turns (9) into $(H'^{\mathsf T}H' + \mu I)\,z' = \beta' H'^{\mathsf T}e_1$,
+the damped problem of the hookstep with $F''[v, v]$ in place of $r$. The part of $F''[v, v]$ that the
+space of the step misses then enters, at the Arnoldi iteration of that space for every accelerated
+trial.
+
 A trial is rejected, with no residual at its end point, if $\lVert a\rVert > \alpha\lVert v\rVert$,
 the test of [7] with their value $\alpha = 0.75$ as default. Otherwise the residual at
 $x + v + a/2$ is evaluated, and the ratio (7) compares the actual reduction there with the
@@ -1679,7 +1765,8 @@ One iteration with $n$ Arnoldi steps and $t$ trials costs the following.
 | vectors of the basis | $n + 1$ | $n + 1$ | $n + 1$ | $2n + 1$ |
 
 An accelerated trial counts twice in the evaluations of $F$ and in the applications of $M^{-1}$
-after the Arnoldi iteration. A finite-difference Jacobian adds one call of $F$ per product, or two
+after the Arnoldi iteration. With `acceleration_space=:own` it also costs the Arnoldi iteration of
+its own Krylov space. A finite-difference Jacobian adds one call of $F$ per product, or two
 with central differences. The default `gram` holds $n$ more vectors while it runs. The
 orthogonalisation takes about $n^2$ inner products, twice that with `flexible=true`, and the
 default `gram` $n^2$ more. The singular value decomposition acts on a matrix of size $n$ and
@@ -1697,13 +1784,18 @@ box for what it costs.
 julia --project -e 'using Pkg; Pkg.test()'
 ```
 
-The tests are in four files beside the unit tests of the Jacobians and of the solver.
+The tests are in five files beside the unit tests of the Jacobians and of the solver.
 
 - [`test/test_claims.jl`](test/test_claims.jl) holds one test per claim on the behaviour of the
   solver, named after the claim.
-- [`test/test_methods.jl`](test/test_methods.jl) runs the seven methods of
+- [`test/test_methods.jl`](test/test_methods.jl) runs the eight methods of
   [Globalisation](#globalisation) with the three built-in Jacobians on ten test problems, and checks
   the invariants of the trace on each search.
+- [`test/test_dennis.jl`](test/test_dennis.jl) checks `trust=:dennis` against a dense
+  implementation of Algorithm A6.4.5 in two unknowns, with the same residual and the same number of
+  trials at every Newton step. On searches of up to fifty unknowns, with Krylov spaces that do not
+  fill the space and with a preconditioner, it checks every trial against the rules: each rejection,
+  doubling and return to the trial before, and the radius of the next iteration.
 - [`test/test_preconditioning.jl`](test/test_preconditioning.jl) checks the preconditioner and the
   length of the step against dense algebra. On problems of a few unknowns, with a Krylov space that
   fills the space, the step that the solver takes is compared with the Newton step, with the
@@ -1718,9 +1810,9 @@ The tests are in four files beside the unit tests of the Jacobians and of the so
 
 ## References
 
-Each entry says what this page takes from it. Entries 1 to 7 are the sources of what the package
-implements, and entry 25 that of the second example. The others credit the methods and the model
-that the package builds on.
+Each entry says what this page takes from it. Entries 1 to 7 and 20 are the sources of what the
+package implements, and entry 25 that of the second example. The others credit the methods and the
+model that the package builds on.
 
 1. D. Viswanath, *Recurrent motions within plane Couette turbulence*, J. Fluid Mech. 580 (2007)
    339–358. [doi](https://doi.org/10.1017/S0022112007005459). Section 2.3 computes the hookstep
@@ -1780,8 +1872,11 @@ that the package builds on.
 19. J. J. Moré and D. C. Sorensen, *Computing a trust region step*, SIAM J. Sci. Stat. Comput. 4
     (1983) 553–572. [doi](https://doi.org/10.1137/0904038). The trust-region subproblem.
 20. J. E. Dennis and R. B. Schnabel, *Numerical Methods for Unconstrained Optimization and Nonlinear
-    Equations*, SIAM (1996). [doi](https://doi.org/10.1137/1.9781611971200). The hookstep and line
-    searches.
+    Equations*, Classics in Applied Mathematics 16, SIAM (1996).
+    [doi](https://doi.org/10.1137/1.9781611971200). The hookstep and line searches. Section 6.4.3,
+    pp. 143–147, and Algorithm A6.4.5, pp. 338–341, the rule of the radius of `trust=:dennis`: the
+    test of acceptance (6.4.14), the quadratic fit of a rejected trial, the doubling within the
+    iteration and the radius of the next one.
 21. A. R. Conn, N. I. M. Gould and P. L. Toint, *Trust Region Methods*, SIAM (2000).
     [doi](https://doi.org/10.1137/1.9780898719857). Trust-region methods.
 22. J. Nocedal and S. J. Wright, *Numerical Optimization*, 2nd edition, Springer (2006).

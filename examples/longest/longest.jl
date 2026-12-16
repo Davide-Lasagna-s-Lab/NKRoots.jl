@@ -1,7 +1,8 @@
 # The longest step. Two equations whose residual has a narrow valley along the parabola x₂ = x₁²,
 # a thousandth wide, with the root at the origin, at the vertex, where the valley bends the most. The hookstep with trust=:classical
 # crawls along the bent valley in short steps, since a long straight step leaves it. A scan that keeps
-# the longest step that lowers the residual, scan=:longest, follows the valley in a few long steps.
+# the longest step that lowers the residual, scan=:longest, follows the valley in a few long steps. The
+# greedy scan and the rule of Dennis and Schnabel, trust=:dennis, run from the same guess.
 #
 #     julia --project=examples examples/longest/longest.jl
 include(joinpath(@__DIR__, "..", "common.jl"))
@@ -19,7 +20,7 @@ end
 V(a, b) = (abs2(b - a^2) + abs2(b - a^2 - 1e-3*a))/2
 
 
-# ---- the classical rule and the two scans, from the same guess ----
+# ---- the classical rule, the rule of Dennis and Schnabel and the two scans, from the same guess ----
 function search(; kwargs...)
     trace = Trace(keep=true)
     x     = [-1.0, 1.1]
@@ -30,6 +31,7 @@ function search(; kwargs...)
 end
 
 classical = search(trust=:classical)
+dennis    = search(trust=:dennis)
 greedy    = search(trust=:scan, scan=:greedy)
 longest   = search(trust=:scan, scan=:longest)
 
@@ -80,8 +82,8 @@ ax₂ = Axis(fig[2, 1]; title="the residual", xlabel="Newton step", ylabel="‖F
            yticks=LogTicks(-16:4:0))
 ax₃ = Axis(fig[2, 2]; title="the radius of the accepted step", xlabel="Newton step", ylabel="Δ",
            yscale=log10, yticks=LogTicks(-8:2:0))
-for (t, c, m, name) in ((classical, BLUE, :circle, "trust=:classical"), (greedy, YELLOW, :diamond, "scan=:greedy"),
-                        (longest, ORANGE, :rect, "scan=:longest"))
+for (t, c, m, name) in ((classical, BLUE, :circle, "trust=:classical"), (dennis, AQUA, :utriangle, "trust=:dennis"),
+                        (greedy, YELLOW, :diamond, "scan=:greedy"), (longest, ORANGE, :rect, "scan=:longest"))
     n = length(t.res) - 1
     scatterlines!(ax₂, 0:n, max.(t.res, 1e-16); color=c, marker=m, markersize=4, linewidth=1.5, label=name)
     scatterlines!(ax₃, 1:n, t.radius[2:end]; color=c, marker=m, markersize=4, linewidth=1.5)

@@ -80,7 +80,8 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   step may lower the residual less now and leave room for longer steps after it.
 - `acceleration=:geodesic` adds to every hookstep v the geodesic acceleration of Transtrum and
   Sethna (2012), a/2 with a the damped solution of J a = -F''[v, v], at one more residual per
-  trial; a trial is rejected if ‖a‖ > `alpha` ‖v‖. It needs the hookstep.
+  trial; a trial is rejected if ‖a‖ > `alpha` ‖v‖. It needs the hookstep, with a rule other than
+  `trust=:dennis`.
 - `acceleration_space=:step` solves for the acceleration in the Krylov space of the step, at no
   product with `J`: it removes the part of F''[v, v] that the image of that space holds.
   `acceleration_space=:own` grows a Krylov space from F''[v, v] for it, with `krylov_dim`,
@@ -88,7 +89,7 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   every accelerated trial. It needs `bound=:step`.
 - `Δ`, `Δmax`: initial and largest trust-region radius; `Δmax` also caps the step of backtracking.
   `eta`: smallest ratio of the actual to the predicted reduction of `‖r‖²` for a step to be
-  accepted, by the hookstep and by backtracking.
+  accepted, by the hookstep with every rule but `trust=:dennis`, and by backtracking.
 - The search stops when `‖r‖ < tol`, after `maxiter` iterations, when no step is accepted, or when
   `callback(info)` returns `true`, called at the start and after every iteration with
   `info = (; iter, x, res, evaluations, krylov, step, radius, steplength, fraction, cosine, ratio,
