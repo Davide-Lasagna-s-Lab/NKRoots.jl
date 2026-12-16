@@ -4,6 +4,9 @@
 #   globalisation=:hookstep, trust=:classical   the hookstep, with the classical rule of the radius
 #   globalisation=:hookstep, trust=:delayed     the hookstep, with a radius that widens much after an
 #                                               accepted step and narrows little after a rejected one
+#   globalisation=:hookstep, trust=:dennis      the hookstep, with the update of the radius of Dennis
+#                                               and Schnabel (1996, Algorithm A6.4.5), which doubles
+#                                               it within a Newton step while the model predicts well
 #   globalisation=:hookstep, trust=:scan        the hookstep at several radii, in the same Krylov space:
 #                                               the one of smallest residual, scan=:greedy, or the
 #                                               longest that lowers the residual, scan=:longest
@@ -31,6 +34,10 @@ const SCAN = 2.0 .^ (-3:0.5:3)
 const WIDEN  = 5.0 # the radius grows by this after an accepted step
 const NARROW = 1.5 # and shrinks by this after a rejected one
 
+# the α of the test of acceptance of trust=:dennis, f(x + s) ≤ f(x) + α gᵀs with f = ‖r‖²/2 and
+# g = Jᵀ r, that of Dennis and Schnabel (1996, eq. 6.4.14), with their value
+const ARMIJO = 1e-4
+
 # the accepted step of the model, by the rule of globalisation and, for the hookstep, of trust and scan
 function _step(trial!, model, ws, Δ; globalisation, trust, scan, Δmax, eta, Δmin)
     globalisation === :none &&
@@ -41,6 +48,8 @@ function _step(trial!, model, ws, Δ; globalisation, trust, scan, Δmax, eta, Δ
         return _classical(trial!, model, ws, Δ; Δmax=Δmax, eta=eta, Δmin=Δmin)
     trust === :delayed &&
         return _delayed(trial!, model, ws, Δ; Δmax=Δmax, eta=eta, Δmin=Δmin)
+    trust === :dennis &&
+        return _dennis(trial!, model, ws, Δ; Δmax=Δmax, Δmin=Δmin)
     scan === :greedy &&
         return _greedy(trial!, model, ws, Δ; Δmax=Δmax, eta=eta, Δmin=Δmin)
 
@@ -136,6 +145,99 @@ function _delayed(trial!, model, ws, Δ; Δmax, eta, Δmin)
                     trials     = trials)
         y, at, μ = model.hook(Δ)
         used     = Δ
+    end
+end
+
+# trust=:dennis: the update of the radius of Dennis and Schnabel (1996, Algorithm A6.4.5), with the
+# exact hookstep of each radius in place of their approximate one (A6.4.2), as in their HOOKDRIVER
+# (A6.4.1). With f = ‖r‖²/2, g = Jᵀ r, the change Δf of f at a trial s and the change Δf_pred that
+# the model predicts, a trial is accepted by their test Δf ≤ ARMIJO gᵀs, not by ρ > eta. A rejected
+# trial gives a shorter hookstep, of the radius at the minimum of the quadratic in the length along s
+# that has the value, the slope gᵀs and the trial of f, kept between a tenth and a half of the radius
+# (step 9b). An accepted hookstep on the boundary doubles the radius within the Newton step when the
+# model has predicted Δf to a tenth, |Δf_pred - Δf| ≤ |Δf|/10, or f has fallen more than the slope
+# says, Δf ≤ gᵀs, unless a trial of this Newton step has been rejected; the doubled trial is kept if
+# it is accepted and lower, and otherwise the trial before it, with the radius halved (steps 9a and
+# 9c). Once a trial is kept, the radius of the next Newton step halves if Δf ≥ Δf_pred/10, doubles if
+# Δf ≤ 3Δf_pred/4 and stays otherwise. A GMRES step inside the region sets the radius to its length
+# (A6.4.2), and the radius never exceeds Δmax, their maxstep. The step thus lengthens only while each
+# longer trial is lower: the doubling is greedy
+function _dennis(trial!, model, ws, Δ; Δmax, Δmin)
+    trials = Tuple{Float64, Float64}[] # radius and ratio of every trial but the one kept
+    shrunk = false                     # whether a trial of this Newton step has been rejected
+    before = nothing                   # the accepted trial before a doubling, its point in ws.xb and ws.rb
+
+    while true
+        # ---- the hookstep of radius Δ; a GMRES step inside the region sets the radius to its length ----
+        y, at, μ = model.hook(Δ)
+        ℓ        = model.len(y)
+        at || !isfinite(ℓ) ||
+            (Δ = min(Δ, ℓ))
+
+        # ---- the trial: the change of f, the change that the model predicts, from the ratio of the two,
+        #      and the slope gᵀs; a change that is not a number fails the test ----
+        res, ρ, ℓs = trial!(y, μ)
+        Δfpred     = -abs(model.predicted(y)) / 2
+        Δf         = ρ * Δfpred
+        slope      = model.slope(y)
+        accepted   = Δf <= ARMIJO * slope
+
+        # ---- a doubled trial that is not accepted, or not lower: the trial before it, and half the radius ----
+        if before !== nothing && !(accepted && res < before.res)
+            push!(trials, (Δ, ρ))
+            return (accepted   = true,
+                    steplength = before.steplength,
+                    kind       = "hook",
+                    ρ          = before.ρ,
+                    used       = before.used,
+                    Δ          = Δ / 2,
+                    x          = ws.xb,
+                    r          = ws.rb,
+                    res        = before.res,
+                    trials     = trials)
+        end
+        before === nothing ||
+            push!(trials, (before.used, before.ρ))
+        before = nothing
+
+        if !accepted
+            # ---- rejected: the radius at the minimum of the quadratic, within a tenth and a half of the
+            #      radius, unless the region has collapsed ----
+            push!(trials, (Δ, ρ))
+            Δ      = isfinite(Δf) ? clamp(-slope * ℓ / (2 * (Δf - slope)), Δ / 10, Δ / 2) : Δ / 10
+            shrunk = true
+            Δ >= Δmin ||
+                return (accepted   = false,
+                        steplength = ℓs,
+                        kind       = at ? "hook" : "newton",
+                        ρ          = ρ,
+                        used       = Δ,
+                        Δ          = Δ,
+                        x          = ws.xn,
+                        r          = ws.rn,
+                        res        = res,
+                        trials     = trials)
+        elseif !shrunk && at && Δ <= 0.99 * Δmax && (abs(Δfpred - Δf) <= abs(Δf) / 10 || Δf <= slope)
+            # ---- accepted and predicted well: kept, and the radius doubled within the Newton step ----
+            before = (res = res, ρ = ρ, steplength = ℓs, used = Δ)
+            ws.xb .= ws.xn
+            ws.rb .= ws.rn
+            Δ      = min(2Δ, Δmax)
+        else
+            # ---- accepted: the radius of the next Newton step, by how much of the predicted fall came ----
+            return (accepted   = true,
+                    steplength = ℓs,
+                    kind       = at ? "hook" : "newton",
+                    ρ          = ρ,
+                    used       = Δ,
+                    Δ          = Δf >= Δfpred / 10    ? Δ / 2 :
+                                 Δf <= 3 * Δfpred / 4 ? min(2Δ, Δmax) :
+                                                        Δ,
+                    x          = ws.xn,
+                    r          = ws.rn,
+                    res        = res,
+                    trials     = trials)
+        end
     end
 end
 

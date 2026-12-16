@@ -44,6 +44,7 @@
 #   len(y)         the length of the step of coordinates y, as the trust region measures it,
 #   move!(out, y)  that step, into out,
 #   predicted(y)   the reduction of ‖r‖² that the model predicts for it, β² - ‖g - H y‖²,
+#   slope(y)       the derivative of ‖r‖²/2 along it, rᵀ J δx = -β (H y)₁, since r = -β q₁,
 #   condition      the condition number of the vectors zⱼ = M⁻¹ qⱼ scaled to unit length, as the
 #                  metric of the step sees it, 1 without a metric,
 #   lost           the directions of the metric cut as set by rounding.
@@ -100,6 +101,7 @@ function _model(r, ws, product!, precondition!; precond, flexible, bound, krylov
                     kept                ? lincomb!(out, ws.W, R * y) :
                                           precondition!(out, lincomb!(ws.z, ws.Q, y))
     predicted(y)  = β^2 - norm(g - Hn * y)^2
+    slope(y)      = -β * (Hn * y)[1]
 
     return (dim       = m,
             krylov    = krylov,
@@ -109,6 +111,7 @@ function _model(r, ws, product!, precondition!; precond, flexible, bound, krylov
             len       = len,
             move!     = move!,
             predicted = predicted,
+            slope     = slope,
             condition = condition,
             lost      = lost)
 end
