@@ -2,10 +2,10 @@
 # tests of Newton's method: a quadratic, the two equations of the README, arctan from far, the Rosenbrock function,
 # Powell's badly scaled function, the helical valley of Fletcher and Powell, a narrow valley along a parabola, the
 # Broyden tridiagonal function, the Bratu problem with a preconditioner, and a linear system. The methods are the
-# hookstep with the classical rule and with the greedy and the longest scans, the classical rule and the longest scan
-# with the geodesic acceleration, backtracking and classical Newton; the Jacobians are dual numbers and forward and
-# central differences. Every search must converge to a root, but for the failures listed, and every search must keep
-# the invariants of its trace.
+# hookstep with the classical rule, the rule of Dennis and Schnabel and the greedy and the longest scans, the classical
+# rule and the longest scan with the geodesic acceleration, backtracking and classical Newton; the Jacobians are dual
+# numbers and forward and central differences. Every search must converge to a root, but for the failures listed,
+# and every search must keep the invariants of its trace.
 module MethodsTest
 
 using LinearAlgebra
@@ -91,6 +91,7 @@ const PROBLEMS = [
 # name and keywords of every method
 const METHODS = [
     (name = "classical",          kw = (trust=:classical,)),
+    (name = "dennis",             kw = (trust=:dennis,)),
     (name = "greedy",             kw = (trust=:scan, scan=:greedy)),
     (name = "longest",            kw = (trust=:scan, scan=:longest)),
     (name = "classical+geodesic", kw = (trust=:classical, acceleration=:geodesic)),
@@ -142,9 +143,10 @@ failure(p, m, j) = (p == "arctan" && m == "newton") ||
                 @test t.grams == t.iter
             end
 
-            # ---- a globalised search accepts only steps that lower the residual ----
+            # ---- a globalised search accepts only steps that lower the residual, by a ratio above eta; the rule
+            #      of Dennis and Schnabel asks f to fall by 1e-4 of what its slope predicts, a ratio above 1e-4 ----
             if m.name != "newton"
-                @test all(>(eta), t.ratio[2:end])
+                @test all(>(m.name == "dennis" ? 1e-4 : eta), t.ratio[2:end])
                 @test all(diff(t.res) .< 0)
             end
 

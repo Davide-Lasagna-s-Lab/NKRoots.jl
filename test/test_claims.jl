@@ -399,11 +399,12 @@ end
     run(; kw...) = search(valley!, [-1.0, 1.1]; jacobian=:ad, Δ=1.0, tol=1e-12, maxiter=500, kw...)
     classical = run(trust=:classical)
     delayed   = run(trust=:delayed)
+    dennis    = run(trust=:dennis)
     longest   = run(trust=:scan, scan=:longest)
     greedy    = run(trust=:scan, scan=:greedy)
 
     @testset "the root is the origin, and every rule finds it" begin
-        for s in (classical, delayed, longest, greedy)
+        for s in (classical, delayed, dennis, longest, greedy)
             @test s.out.status === :converged
             @test norm(s.x) < 1e-8 # ‖F‖ < 10⁻¹² holds within 10⁻⁹ of the root, along the shear
         end
@@ -412,6 +413,11 @@ end
     @testset "trust=:classical crawls in steps shorter than a hundredth" begin
         @test classical.out.iter > 200
         @test sort(classical.trace.steplength[2:end])[end ÷ 2] < 1e-2
+    end
+
+    @testset "trust=:dennis crawls as well, in steps of about a hundredth" begin
+        @test dennis.out.iter > 100
+        @test 5e-3 < sort(dennis.trace.steplength[2:end])[end ÷ 2] < 2e-2
     end
 
     @testset "scan=:longest takes about a dozen steps, some longer than a tenth" begin
@@ -453,7 +459,7 @@ end
         @test all(radius[k + 1] ≈ 5*radius[k] for k in clean)
     end
 
-    @testset "trust takes one of its three rules" begin
+    @testset "trust takes one of its four rules" begin
         @test_throws ArgumentError run(trust=:slow)
     end
 end
