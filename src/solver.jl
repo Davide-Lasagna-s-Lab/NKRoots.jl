@@ -88,7 +88,7 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   `krylov_tol` and the preconditioner of the step, at the products with `J` of that space for
   every accelerated trial. It needs `bound=:step`.
 - `Δ`, `Δmax`: initial and largest trust-region radius; `Δmax` also caps the step of backtracking.
-  `eta`: smallest ratio of the actual to the predicted reduction of `‖r‖²` for a step to be
+- `eta`: smallest ratio of the actual to the predicted reduction of `‖r‖²` for a step to be
   accepted, by the hookstep with every rule but `trust=:dennis`, and by backtracking.
 - The search stops when `‖r‖ < tol`, after `maxiter` iterations, when no step is accepted, or when
   `callback(info)` returns `true`, called at the start and after every iteration with
@@ -137,7 +137,7 @@ function nkroot!(F!, J, x; precond=nothing,
                            tol::Real=1e-10,
                            verbose::Bool=true,
                            io::IO=stdout,
-                           callback=info -> false)
+                           callback=info->false)
 
     # ---- input checks ----
     bound in (:step, :coordinates) ||
