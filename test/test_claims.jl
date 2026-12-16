@@ -327,8 +327,11 @@ end
     end
 
     @testset "a Jacobian that vanishes ends the search, at any radius" begin
-        flat!(out, x) = (out[1] = x[1]^2 + 1; out)
-        for Δ in (1.0, Inf), trust in (:classical, :delayed, :scan)
+        # the residual stops a search that would not end, after a thousand calls
+        calls = Ref(0)
+        flat!(out, x) = (calls[] += 1; calls[] > 1000 && error("the search does not end"); out[1] = x[1]^2 + 1; out)
+        for Δ in (1.0, Inf), trust in (:classical, :delayed, :dennis, :scan)
+            calls[] = 0
             @test search(flat!, [0.0]; jacobian=:ad, Δ=Δ, Δmax=Δ, trust=trust).out.status === :collapsed
         end
     end

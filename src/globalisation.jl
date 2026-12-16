@@ -202,11 +202,12 @@ function _dennis(trial!, model, ws, Δ; Δmax, Δmin)
 
         if !accepted
             # ---- rejected: the radius at the minimum of the quadratic, within a tenth and a half of the
-            #      radius, unless the region has collapsed ----
+            #      radius, unless the region has collapsed; a radius that stays infinite, as with a GMRES
+            #      step that is not a number, has no shorter step to give, and the region has collapsed ----
             push!(trials, (Δ, ρ))
             Δ      = isfinite(Δf) ? clamp(-slope * ℓ / (2 * (Δf - slope)), Δ / 10, Δ / 2) : Δ / 10
             shrunk = true
-            Δ >= Δmin ||
+            Δmin <= Δ < Inf ||
                 return (accepted   = false,
                         steplength = ℓs,
                         kind       = at ? "hook" : "newton",
