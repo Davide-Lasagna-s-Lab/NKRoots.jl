@@ -108,9 +108,11 @@ const METHODS = [(name = "classical",    kw = (trust=:classical,)),
                  (name = "longest",      kw = (trust=:scan, scan=:longest)),
                  (name = "geodesic",     kw = (trust=:classical, acceleration=:geodesic)),
                  (name = "backtracking", kw = (globalisation=:backtracking,)),
+                 (name = "geodesic own", kw = (trust=:classical, acceleration=:geodesic, acceleration_space=:own)),
                  (name = "none",         kw = (globalisation=:none,))]
 
-hookstep(m) = m.name in ("classical", "greedy", "longest", "geodesic")
+hookstep(m)    = m.name in ("classical", "greedy", "longest", "geodesic", "geodesic own")
+accelerated(m) = m.name in ("geodesic", "geodesic own")
 
 # a search with dual numbers, a Krylov space that may fill the space and never stops on its residual
 function search(p, c, m; kwargs...)
@@ -250,7 +252,7 @@ LinearAlgebra.ldiv!(out::Matrix, M::OnMatrices, v::Matrix) = (out .= reshape(M.F
 
                 # ---- a hookstep is as long as its radius, a Newton step is shorter; with the acceleration
                 #      the radius bounds the velocity, and the correction is at most alpha/2 of it ----
-                if m.name == "geodesic"
+                if accelerated(m)
                     t.step[k] == "hook" && @test abs(ℓ - Δ) <= (0.75/2) * Δ * (1 + 1e-8)
                 elseif hookstep(m)
                     t.step[k] == "hook"   && @test isapprox(ℓ, Δ; rtol=1e-8)
@@ -281,14 +283,15 @@ LinearAlgebra.ldiv!(out::Matrix, M::OnMatrices, v::Matrix) = (out .= reshape(M.F
                     @test close(δ, t.fraction[k] .* δN; at=norm(x))
                     @test t.fraction[k] == 2.0^-length(t.trials[k])
                     compared["line"] += 1
-                elseif m.name != "geodesic"
+                elseif !accelerated(m)
                     v, _ = dense_hookstep(J, r, Δ)
                     @test close(δ, v; at=norm(x))
                     compared["hook"] += 1
                 else
                     # the velocity is the dense hookstep, and the rest of the step is half the
                     # acceleration: the dense solution of (JᵀJ + μ I) a = -Jᵀ F''[v, v], with the
-                    # second derivative by the difference of the solver, and no longer than alpha ‖v‖
+                    # second derivative by the difference of the solver, and no longer than alpha ‖v‖;
+                    # with Krylov spaces that fill the space, that of the step and its own give the same
                     v, μ = dense_hookstep(J, r, Δ)
                     a    = 2 .* (δ .- v)
                     h    = 0.1
@@ -310,7 +313,7 @@ end
     for p in PROBLEMS, c in configurations(p), m in METHODS
         m.name == "none" && continue
         t = search(p, c, m; Δmax=Δmax, maxiter=40).trace
-        if m.name == "geodesic"
+        if accelerated(m)
             @test all(t.radius[2:end] .<= Δmax)
             @test all(t.steplength[2:end] .<= (1 + 0.75/2) * Δmax * (1 + 1e-8))
         else
@@ -319,6 +322,52 @@ end
         end
         @test all(diff(t.res) .< 0)
     end
+end
+
+@testset "the acceleration in a Krylov space of its own is the damped solution in that space" begin
+    # Krylov spaces cut at three vectors, with no preconditioner. The velocity is the hookstep in the space
+    # grown from r. The acceleration is the damped solution of J a = -F''[v, v] in the space grown from
+    # F''[v, v], and not the one in the space of the step, both computed here by dense algebra on
+    # orthonormal bases of the two spaces
+    k           = 3
+    space(J, b) = Matrix(qr(hcat([J^j * b for j in 0:k - 1]...)).Q)[:, 1:k]
+    checked     = 0
+    apart       = 0
+    for p in PROBLEMS[1:2], Δmax in (0.05, 0.1, 0.2, 0.5)
+        # a largest radius keeps the steps on the boundary of the trust region, where they are accelerated
+        c = (name = "no preconditioner", precond = nothing, flexible = false)
+        t = search(p, c, METHODS[6]; krylov_dim=k, krylov_tol=0.0, maxiter=40, Δmax=Δmax).trace
+        for i in 2:length(t)
+            t.step[i] == "hook" && length(t.krylov[i]) == k || continue
+            x = t.x[i - 1]
+            δ = t.x[i] - x
+            J = p.J(x)
+            r = residual(p, x)
+
+            # ---- the velocity, in the space of the step ----
+            Z    = space(J, r)
+            ξ, μ = dense_hookstep(J * Z, r, t.radius[i])
+            v    = Z * ξ
+
+            # ---- the acceleration, in its own space and in that of the step ----
+            h    = 0.1
+            F2   = (2/h) .* ((residual(p, x .+ h .* v) .- r) ./ h .- J * v)
+            Za   = space(J, F2)
+            own  = -Za * ((Za' * (J'J) * Za + μ*I) \ (Za' * (J' * F2)))
+            step = -Z  * ((Z'  * (J'J) * Z  + μ*I) \ (Z'  * (J' * F2)))
+            a    = 2 .* (δ .- v)
+            @test close(a, own; rtol=1e-5, at=norm(x))
+            checked += 1
+            apart   += !close(own, step; rtol=1e-2)
+
+            # ---- the products of the iteration: k for the space of the step, and k more for the space
+            #      of every accelerated trial, of which the accepted one is the last ----
+            @test diff(t.products)[i - 1] >= 2k
+            @test diff(t.products)[i - 1] % k == 0
+        end
+    end
+    @test checked > 20
+    @test apart > 10
 end
 
 @testset "the residual of GMRES is that of the linear system of the step" begin

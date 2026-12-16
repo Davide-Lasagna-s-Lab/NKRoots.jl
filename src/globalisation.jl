@@ -13,9 +13,9 @@
 # Each rule tries steps of the model by `trial!(y, μ)`, with y the coordinates of the velocity and μ
 # its multiplier, which writes the trial point and its residual into ws.xn and ws.rn and returns
 # the norm of the residual, the ratio ρ of the actual to the predicted reduction of ‖r‖² and the
-# coordinates of the step, the velocity or with the geodesic acceleration more, until it accepts one
+# length of the step, the velocity or with the geodesic acceleration more, until it accepts one
 # with ρ > eta (classical Newton accepts any step of finite residual). The radii bound the velocity.
-# It returns the accepted trial: the coordinates `y` of its step, its `kind`, "newton" for
+# It returns the accepted trial: the length `steplength` of its step, its `kind`, "newton" for
 # the GMRES step, "hook" for a hookstep on the boundary of the trust region and "line" for a GMRES
 # step shortened by backtracking, its ratio `ρ`, the radius `used` with which it was computed (its
 # length without a trust region), the radius `Δ` of the next iteration, its point `x`, residual `r`
@@ -62,7 +62,7 @@ function _classical(trial!, model, ws, Δ; Δmax, eta, Δmin)
     used      = Δ
     y, at, μ  = model.hook(Δ)
     while true
-        res, ρ, s = trial!(y, μ)
+        res, ρ, ℓs = trial!(y, μ)
 
         # ---- the radius: a ratio that is not a number counts as a poor step, and a rejected trial
         #      shrinks the radius whatever eta is, or the same trial would come back ----
@@ -83,16 +83,16 @@ function _classical(trial!, model, ws, Δ; Δmax, eta, Δmin)
             end
         end
         (accepted || !(Δmin <= Δ < Inf)) &&
-            return (accepted = accepted,
-                    y        = s,
-                    kind     = at ? "hook" : "newton",
-                    ρ        = ρ,
-                    used     = used,
-                    Δ        = Δ,
-                    x        = ws.xn,
-                    r        = ws.rn,
-                    res      = res,
-                    trials   = trials)
+            return (accepted   = accepted,
+                    steplength = ℓs,
+                    kind       = at ? "hook" : "newton",
+                    ρ          = ρ,
+                    used       = used,
+                    Δ          = Δ,
+                    x          = ws.xn,
+                    r          = ws.rn,
+                    res        = res,
+                    trials     = trials)
         y, at, μ = model.hook(Δ)
         used     = Δ
     end
@@ -110,7 +110,7 @@ function _delayed(trial!, model, ws, Δ; Δmax, eta, Δmin)
     used     = Δ
     y, at, μ = model.hook(Δ)
     while true
-        res, ρ, s = trial!(y, μ)
+        res, ρ, ℓs = trial!(y, μ)
         accepted  = ρ > eta
 
         # ---- the radius: wider after an accepted step, a little narrower after a rejected one, from
@@ -124,16 +124,16 @@ function _delayed(trial!, model, ws, Δ; Δmax, eta, Δmin)
             Δ /= NARROW
         end
         (accepted || !(Δmin <= Δ < Inf)) &&
-            return (accepted = accepted,
-                    y        = s,
-                    kind     = at ? "hook" : "newton",
-                    ρ        = ρ,
-                    used     = used,
-                    Δ        = Δ,
-                    x        = ws.xn,
-                    r        = ws.rn,
-                    res      = res,
-                    trials   = trials)
+            return (accepted   = accepted,
+                    steplength = ℓs,
+                    kind       = at ? "hook" : "newton",
+                    ρ          = ρ,
+                    used       = used,
+                    Δ          = Δ,
+                    x          = ws.xn,
+                    r          = ws.rn,
+                    res        = res,
+                    trials     = trials)
         y, at, μ = model.hook(Δ)
         used     = Δ
     end
@@ -152,13 +152,13 @@ function _greedy(trial!, model, ws, Δ; Δmax, eta, Δmin)
         best  = 0          # the best trial of this scan
         resb  = Inf        # its residual norm
         yb    = yN         # its velocity
-        sb    = yN         # its step
+        ℓb    = NaN        # the length of its step
         atb   = false      # and whether it lies on the boundary
         for ρr in unique(min.(Δ .* SCAN, Δmax, ℓN))
             # at the cap ℓN the step is the GMRES step itself: the hookstep of that radius would be it
             # or a step on the boundary beside it as rounding decides, and the acceleration with it
             yr, at, μr = model.hook(ρr < ℓN ? ρr : Inf)
-            res, q, s  = trial!(yr, μr)
+            res, q, ℓs = trial!(yr, μr)
             push!(tried, (ρr, q))
 
             # a step that lowers ‖F‖, of smaller residual than the best so far
@@ -166,7 +166,7 @@ function _greedy(trial!, model, ws, Δ; Δmax, eta, Δmin)
                 best    = length(tried)
                 resb    = res
                 yb      = yr
-                sb      = s
+                ℓb      = ℓs
                 atb     = at
                 ws.xb  .= ws.xn
                 ws.rb  .= ws.rn
@@ -176,28 +176,28 @@ function _greedy(trial!, model, ws, Δ; Δmax, eta, Δmin)
         # ---- the best trial, or a scan below the smallest radius tried unless the region has
         #      collapsed ----
         best > 0 &&
-            return (accepted = true,
-                    y        = sb,
-                    kind     = atb ? "hook" : "newton",
-                    ρ        = tried[best][2],
-                    used     = tried[best][1],
-                    Δ        = min(model.len(yb), Δmax),
-                    x        = ws.xb,
-                    r        = ws.rb,
-                    res      = resb,
-                    trials   = tried[[1:best - 1; best + 1:end]])
+            return (accepted   = true,
+                    steplength = ℓb,
+                    kind       = atb ? "hook" : "newton",
+                    ρ          = tried[best][2],
+                    used       = tried[best][1],
+                    Δ          = min(model.len(yb), Δmax),
+                    x          = ws.xb,
+                    r          = ws.rb,
+                    res        = resb,
+                    trials     = tried[[1:best - 1; best + 1:end]])
         Δ = minimum(first.(tried)) / 8
         Δmin <= Δ < Inf ||
-            return (accepted = false,
-                    y        = yb,
-                    kind     = "hook",
-                    ρ        = NaN,
-                    used     = Δ,
-                    Δ        = Δ,
-                    x        = ws.xb,
-                    r        = ws.rb,
-                    res      = resb,
-                    trials   = tried)
+            return (accepted   = false,
+                    steplength = ℓb,
+                    kind       = "hook",
+                    ρ          = NaN,
+                    used       = Δ,
+                    Δ          = Δ,
+                    x          = ws.xb,
+                    r          = ws.rb,
+                    res        = resb,
+                    trials     = tried)
     end
 end
 
@@ -219,7 +219,7 @@ function _longest(trial!, model, ws, Δ; Δmax, eta, Δmin)
     tried = Tuple{Float64, Float64}[] # radius and ratio of every trial
     best  = 0                         # the accepted trial of largest radius
     yb    = yN                        # its velocity
-    sb    = yN                        # its step
+    ℓb    = NaN                       # the length of its step
     atb   = false                     # whether it lies on the boundary
     resb  = Inf                       # and its residual norm
     lo    = 0.0                       # the largest accepted radius
@@ -231,12 +231,12 @@ function _longest(trial!, model, ws, Δ; Δmax, eta, Δmin)
         # ---- one trial: an accepted one is the longest so far, since it lies below hi ----
         # at the length ℓN of the GMRES step the step is the GMRES step itself, as in the greedy scan
         y, at, μ  = model.hook(ρr < ℓN ? ρr : Inf)
-        res, q, s = trial!(y, μ)
+        res, q, ℓs = trial!(y, μ)
         push!(tried, (ρr, q))
         if q > eta
             best   = length(tried)
             yb     = y
-            sb     = s
+            ℓb     = ℓs
             atb    = at
             resb   = res
             lo     = ρr
@@ -255,16 +255,16 @@ function _longest(trial!, model, ws, Δ; Δmax, eta, Δmin)
         elseif best == 0
             ρr = hi / 2
             ρr >= Δmin ||
-                return (accepted = false,
-                        y        = yb,
-                        kind     = "hook",
-                        ρ        = NaN,
-                        used     = ρr,
-                        Δ        = ρr,
-                        x        = ws.xb,
-                        r        = ws.rb,
-                        res      = resb,
-                        trials   = tried)
+                return (accepted   = false,
+                        steplength = ℓb,
+                        kind       = "hook",
+                        ρ          = NaN,
+                        used       = ρr,
+                        Δ          = ρr,
+                        x          = ws.xb,
+                        r          = ws.rb,
+                        res        = resb,
+                        trials     = tried)
         else
             hi > sqrt(2) * lo ||
                 break
@@ -272,16 +272,16 @@ function _longest(trial!, model, ws, Δ; Δmax, eta, Δmin)
         end
     end
 
-    return (accepted = true,
-            y        = sb,
-            kind     = atb ? "hook" : "newton",
-            ρ        = tried[best][2],
-            used     = tried[best][1],
-            Δ        = min(model.len(yb), Δmax),
-            x        = ws.xb,
-            r        = ws.rb,
-            res      = resb,
-            trials   = tried[[1:best - 1; best + 1:end]])
+    return (accepted   = true,
+            steplength = ℓb,
+            kind       = atb ? "hook" : "newton",
+            ρ          = tried[best][2],
+            used       = tried[best][1],
+            Δ          = min(model.len(yb), Δmax),
+            x          = ws.xb,
+            r          = ws.rb,
+            res        = resb,
+            trials     = tried[[1:best - 1; best + 1:end]])
 end
 
 # ---------------------------------------------------------------------------- #
@@ -297,23 +297,23 @@ function _backtracking(trial!, model, ws, Δ; Δmax, eta, Δmin)
     λ      = min(1.0, Δmax / ℓ)
     trials = Tuple{Float64, Float64}[]
     while true
-        res, ρ, _ = trial!(λ .* yN, 0.0)
-        accepted = ρ > eta
+        res, ρ, ℓs = trial!(λ .* yN, 0.0)
+        accepted   = ρ > eta
         accepted || push!(trials, (λ * ℓ, ρ))
 
         # ---- accepted, or half the step unless it has collapsed; a length that is not a number, as the
         #      GMRES step of a Jacobian that vanishes has, counts as a collapse, or the loop would not end ----
         (accepted || !(λ * ℓ / 2 >= Δmin)) &&
-            return (accepted = accepted,
-                    y        = λ .* yN,
-                    kind     = λ == 1 ? "newton" : "line",
-                    ρ        = ρ,
-                    used     = λ * ℓ,
-                    Δ        = Δ,
-                    x        = ws.xn,
-                    r        = ws.rn,
-                    res      = res,
-                    trials   = trials)
+            return (accepted   = accepted,
+                    steplength = ℓs,
+                    kind       = λ == 1 ? "newton" : "line",
+                    ρ          = ρ,
+                    used       = λ * ℓ,
+                    Δ          = Δ,
+                    x          = ws.xn,
+                    r          = ws.rn,
+                    res        = res,
+                    trials     = trials)
         λ /= 2
     end
 end
@@ -321,17 +321,17 @@ end
 # globalisation=:none: the GMRES step, whatever its residual, as classical Newton takes it; a
 # residual that is not finite ends the search. The radius Δ is kept as it is
 function _full(trial!, model, ws, Δ)
-    yN, _  = model.hook(Inf)
-    res, ρ, _ = trial!(yN, 0.0)
+    yN, _       = model.hook(Inf)
+    res, ρ, ℓs = trial!(yN, 0.0)
 
-    return (accepted = isfinite(res),
-            y        = yN,
-            kind     = "newton",
-            ρ        = ρ,
-            used     = model.len(yN),
-            Δ        = Δ,
-            x        = ws.xn,
-            r        = ws.rn,
-            res      = res,
-            trials   = Tuple{Float64, Float64}[])
+    return (accepted   = isfinite(res),
+            steplength = ℓs,
+            kind       = "newton",
+            ρ          = ρ,
+            used       = model.len(yN),
+            Δ          = Δ,
+            x          = ws.xn,
+            r          = ws.rn,
+            res        = res,
+            trials     = Tuple{Float64, Float64}[])
 end

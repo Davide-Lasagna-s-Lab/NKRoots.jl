@@ -281,6 +281,7 @@ The step, in [Globalisation](#globalisation).
 | `trust` | `:classical` | `:classical`, `:delayed` or `:scan`, the rule of the radius | hookstep |
 | `scan` | `:greedy` | `:greedy` or `:longest`, the trial that a scan keeps | hookstep with `trust=:scan` |
 | `acceleration` | `:none` | `:none` or `:geodesic`, the second-order correction | hookstep |
+| `acceleration_space` | `:step` | `:step` or `:own`, the Krylov space in which the acceleration is solved | `acceleration=:geodesic` |
 | `alpha` | `0.75` | longest acceleration accepted, relative to the velocity | `acceleration=:geodesic` |
 
 The preconditioner, in [Preconditioning](#preconditioning).
@@ -301,8 +302,9 @@ The end of the search and the output, [below](#the-return-value-and-the-end-of-a
 | `verbose` | `true` | print the table |
 | `io` | `stdout` | where to print it |
 
-A keyword that is not one of the listed symbols throws an `ArgumentError`, and so does
-`acceleration=:geodesic` without the hookstep.
+A keyword that is not one of the listed symbols throws an `ArgumentError`, and so do
+`acceleration=:geodesic` without the hookstep and `acceleration_space=:own` with
+`bound=:coordinates`.
 
 ### The return value and the end of a search
 
@@ -683,6 +685,13 @@ accelerated trial therefore costs two residuals. A trial whose acceleration is l
 times its velocity is rejected, with `alpha=0.75` by default. The trust region bounds the velocity,
 so an accelerated step can be longer than `Δ`. The GMRES step inside the trust region is not
 accelerated. It works with either rule of the radius, and needs the hookstep.
+
+The Krylov space of the hookstep is grown from the residual, and holds only a part of
+$F''[v, v]$. An acceleration solved there removes that part of the second-order term and no more.
+With `acceleration_space=:own` the acceleration is solved in a Krylov space of its own, grown from
+$F''[v, v]$ with the preconditioner, `krylov_dim` and `krylov_tol` of the hookstep. Every
+accelerated trial then takes the Jacobian products of that space besides its two residuals. It
+needs `bound=:step`.
 
 ```julia
 x = [-1.0, 1.1]

@@ -502,6 +502,21 @@ end
         @test_throws ArgumentError run(acceleration=:geodesic, globalisation=:backtracking)
         @test_throws ArgumentError run(acceleration=:quadratic)
     end
+
+    @testset "in a Krylov space of its own an accelerated trial costs two residuals and the products of that space" begin
+        plain = run(Δ=0.1, Δmax=0.1, maxiter=1)
+        own   = run(Δ=0.1, Δmax=0.1, maxiter=1, acceleration=:geodesic, acceleration_space=:own)
+        @test own.trace.step[2] == "hook"
+        @test own.trace.rejected[2] == 0
+        @test diff(own.trace.residuals) == [2]
+        @test diff(own.trace.products)[1] > diff(plain.trace.products)[1]
+        @test run(acceleration=:geodesic, acceleration_space=:own).out.status === :converged
+    end
+
+    @testset "the Krylov space of the acceleration is that of the step or its own, and its own needs the step bounded" begin
+        @test_throws ArgumentError run(acceleration=:geodesic, acceleration_space=:whole)
+        @test_throws ArgumentError run(acceleration=:geodesic, acceleration_space=:own, bound=:coordinates)
+    end
 end
 
 @testset "without a trust region" begin

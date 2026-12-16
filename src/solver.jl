@@ -22,10 +22,14 @@
 #     (JᵀJ + μ I) a = -Jᵀ F''[v, v],                                                 (4)
 #
 # and the step is v + a/2. F''[v, v] comes from one more residual, by the forward difference
-# (2/h)((F(x + h v) - r)/h - J v) with h = 0.1, and J v = Qₙ₊₁ H y from the Arnoldi relation; (4) is
-# solved in the Krylov space, on the coordinates of F''[v, v] on Qₙ₊₁. The step is accepted only if
-# ‖a‖ ≤ α ‖v‖ and its ratio, against the reduction predicted for v, exceeds eta. The trust region
-# bounds the velocity, and the GMRES step inside it is not accelerated.
+# (2/h)((F(x + h v) - r)/h - J v) with h = 0.1, and J v = Qₙ₊₁ H y from the Arnoldi relation. (4) is
+# solved in the Krylov space of the step, on the coordinates of F''[v, v] on Qₙ₊₁, at no product with
+# J: the acceleration then removes only the part of F''[v, v] that the image of that space holds. Or
+# it is solved in a Krylov space of its own, grown from F''[v, v] as that of the step is grown from r,
+# with the same operator, preconditioner, dimension and tolerance, at the products with J of that
+# space for every accelerated trial. The step is accepted only if ‖a‖ ≤ α ‖v‖ and its ratio, against
+# the reduction predicted for v, exceeds eta. The trust region bounds the velocity, and the GMRES step
+# inside it is not accelerated.
 #
 # The files: krylov.jl, the Arnoldi iteration; preconditioner.jl, the right preconditioner; model.jl,
 # the linear model of (1) in the Krylov space; hookstep.jl, the constrained step; globalisation.jl,
@@ -36,9 +40,9 @@ export nkroot!
 
 """
     nkroot!(F!, J, x; precond=nothing, flexible=false, bound=:step, krylov_dim=50, krylov_tol=1e-3,
-            globalisation=:hookstep, trust=:classical, scan=:greedy, acceleration=:none, alpha=0.75,
-            Δ=1e-2, Δmax=Inf, eta=1e-3, maxiter=20, tol=1e-10, verbose=true, io=stdout,
-            callback=info -> false)
+            globalisation=:hookstep, trust=:classical, scan=:greedy, acceleration=:none,
+            acceleration_space=:step, alpha=0.75, Δ=1e-2, Δmax=Inf, eta=1e-3, maxiter=20, tol=1e-10,
+            verbose=true, io=stdout, callback=info -> false)
             -> (; status, iter, res)
 
 Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the root.
@@ -70,7 +74,12 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   step may lower the residual less now and leave room for longer steps after it.
 - `acceleration=:geodesic` adds to every hookstep v the geodesic acceleration of Transtrum and
   Sethna (2012), a/2 with a the damped solution of J a = -F''[v, v], at one more residual per
-  trial and no product with `J`; a trial is rejected if ‖a‖ > `alpha` ‖v‖. It needs the hookstep.
+  trial; a trial is rejected if ‖a‖ > `alpha` ‖v‖. It needs the hookstep.
+- `acceleration_space=:step` solves for the acceleration in the Krylov space of the step, at no
+  product with `J`: it removes the part of F''[v, v] that the image of that space holds.
+  `acceleration_space=:own` grows a Krylov space from F''[v, v] for it, with `krylov_dim`,
+  `krylov_tol` and the preconditioner of the step, at the products with `J` of that space for
+  every accelerated trial. It needs `bound=:step`.
 - `Δ`, `Δmax`: initial and largest trust-region radius; `Δmax` also caps the step of backtracking.
   `eta`: smallest ratio of the actual to the predicted reduction of `‖r‖²` for a step to be
   accepted, by the hookstep and by backtracking.
@@ -112,6 +121,7 @@ function nkroot!(F!, J, x; precond=nothing,
                            trust::Symbol=:classical,
                            scan::Symbol=:greedy,
                            acceleration::Symbol=:none,
+                           acceleration_space::Symbol=:step,
                            alpha::Real=0.75,
                            Δ::Real=1e-2,
                            Δmax::Real=Inf,
@@ -135,6 +145,10 @@ function nkroot!(F!, J, x; precond=nothing,
         throw(ArgumentError("acceleration must be :none or :geodesic"))
     acceleration === :none || globalisation === :hookstep ||
         throw(ArgumentError("acceleration=:geodesic needs globalisation=:hookstep"))
+    acceleration_space in (:step, :own) ||
+        throw(ArgumentError("acceleration_space must be :step or :own"))
+    acceleration_space === :step || bound === :step ||
+        throw(ArgumentError("acceleration_space=:own needs bound=:step"))
 
     # ---- the first radius obeys the largest one, as all the others do ----
     Δ = min(Δ, Δmax)
@@ -161,6 +175,23 @@ function nkroot!(F!, J, x; precond=nothing,
     status = :maxiter
     iter   = 0
 
+    # ---- the linear model of J δ = -b in a Krylov space grown from b, in the bases of the workspace w,
+    #      with the calls of gram counted: that of the Newton system (1), and with
+    #      acceleration_space=:own that of (4), in the second pair of bases ----
+    function linear(b, w)
+        m = _model(b, w, product!, precondition!; precond=precond,
+                                                  flexible=flexible,
+                                                  bound=bound,
+                                                  krylov_dim=krylov_dim,
+                                                  krylov_tol=krylov_tol)
+        precond === nothing || flexible || bound === :coordinates ||
+            (counts[3] += _gram_applications(precond, m.dim); counts[6] += 1)
+
+        return m
+    end
+    wa  = merge(ws, (Q = ws.Qa, W = ws.Wa))
+    own = acceleration_space === :own ? (vv -> linear(vv, wa)) : nothing
+
     # ---- the start ----
     region = globalisation === :hookstep    # whether a trust region bounds the step
     verbose && _print_header(io)
@@ -178,17 +209,12 @@ function nkroot!(F!, J, x; precond=nothing,
         update!(J, x, r)
         counts[4] += 1
         precond === nothing || (update!(precond, x); counts[5] += 1)
-        model = _model(r, ws, product!, precondition!; precond=precond,
-                                                        flexible=flexible,
-                                                        bound=bound,
-                                                        krylov_dim=krylov_dim,
-                                                        krylov_tol=krylov_tol)
-        precond === nothing || flexible || bound === :coordinates ||
-            (counts[3] += _gram_applications(precond, model.dim); counts[6] += 1)
+        model = linear(r, ws)
 
         # ---- the step, by the rule of the globalisation ----
         trial! = (y, μ) -> _trial!(residual!, model, ws, x, r, res, y, μ; accelerate=acceleration === :geodesic,
-                                                                        alpha=alpha)
+                                                                        alpha=alpha,
+                                                                        own=own)
         t      = _step(trial!, model, ws, Δ; globalisation=globalisation,
                                              trust=trust,
                                              scan=scan,
@@ -215,7 +241,7 @@ function nkroot!(F!, J, x; precond=nothing,
         # ---- the length of the step, and the fraction of the GMRES step that it is: 1 for the GMRES
         #      step, the λ of backtracking, the cap of Δmax included, and for a hookstep its length over
         #      that of the GMRES step, with the geodesic acceleration if it has one ----
-        steplength = model.len(t.y)
+        steplength = t.steplength
         fraction   = steplength / model.len(model.hook(Inf)[1])
 
         # ---- output ----
@@ -265,8 +291,11 @@ _workspace(x) = (r  = similar(x), # residual at x
                  rb = similar(x), # and its residual
                  jv = similar(x), # J v, for the geodesic acceleration
                  vv = similar(x), # F''[v, v]
+                 va = similar(x), # the acceleration, when it has a Krylov space of its own
                  Q  = _basis(x),  # the Arnoldi vectors
-                 W  = _basis(x))  # flexible: the vectors zⱼ = M⁻¹ qⱼ orthonormalised, Zₙ = Wₙ R
+                 W  = _basis(x),  # flexible: the vectors zⱼ = M⁻¹ qⱼ orthonormalised, Zₙ = Wₙ R
+                 Qa = _basis(x),  # the same two bases for the Krylov space of the acceleration
+                 Wa = _basis(x))
 
 # the step of the forward difference of the geodesic acceleration, a tenth of the velocity
 const _H = 0.1
@@ -274,32 +303,56 @@ const _H = 0.1
 # a trial from x, where the residual is r of norm res, with the velocity of Krylov coordinates y and
 # multiplier μ: the step is v, or with accelerate=true v + a/2 by (4) for a hookstep on the boundary
 # of the trust region, μ > 0, unless ‖a‖ > alpha ‖v‖, which rejects it with no residual of its
-# point. The GMRES step inside the region, μ = 0, is taken as it is: near the root it converges
-# quadratically, and the difference of (4) along a short v drowns in the noise of F. Its point into
-# ws.xn, its residual into ws.rn, the norm of that residual, the ratio of the actual reduction of
-# ‖r‖² to the one predicted for v, and the coordinates of the step
-function _trial!(residual!, model, ws, x, r, res, y, μ; accelerate::Bool, alpha::Real)
-    s = y
+# point. The acceleration is solved in the Krylov space of the step, or with `own`, which gives the
+# linear model of a right-hand side in a Krylov space grown from it, in that of F''[v, v]. The GMRES
+# step inside the region, μ = 0, is taken as it is: near the root it converges quadratically, and the
+# difference of (4) along a short v drowns in the noise of F. Its point into ws.xn, its residual into
+# ws.rn, the norm of that residual, the ratio of the actual reduction of ‖r‖² to the one predicted
+# for v, and the length of the step
+function _trial!(residual!, model, ws, x, r, res, y, μ; accelerate::Bool, alpha::Real, own)
+    # ---- the velocity ----
+    model.move!(ws.δx, y)
+    ℓ = model.len(y)
 
     if accelerate && μ > 0
         # ---- F''[v, v] by one more residual, with J v from the Arnoldi relation ----
-        model.move!(ws.δx, y)
         ws.xn .= x .+ _H .* ws.δx
         residual!(ws.rn, ws.xn)
         model.jv!(ws.jv, y)
         ws.vv .= (2/_H) .* ((ws.rn .- r) ./ _H .- ws.jv)
 
-        # ---- the acceleration (4) in the Krylov space, on the coordinates of F''[v, v] ----
-        c = zeros(model.dim + 1)
-        _orthogonalise!(copy(ws.vv), ws.Q, c)
-        a = model.damped(μ, .-c)
-        model.len(a) <= alpha * model.len(y) ||
-            return Inf, -Inf, y
-        s = y .+ a ./ 2
+        if own === nothing
+            # ---- the acceleration (4) in the Krylov space of the step, on the coordinates of F''[v, v] ----
+            c = zeros(model.dim + 1)
+            _orthogonalise!(copy(ws.vv), ws.Q, c)
+            a = model.damped(μ, .-c)
+            model.len(a) <= alpha * ℓ ||
+                return Inf, -Inf, ℓ
+            s = y .+ a ./ 2
+            model.move!(ws.δx, s)
+            ℓ = model.len(s)
+        else
+            # ---- the acceleration (4) in a Krylov space of its own, grown from F''[v, v], whose
+            #      coordinates on the Arnoldi basis are its norm and zeros; a second derivative that
+            #      vanishes leaves the velocity as it is, one that is not finite rejects the trial ----
+            β = norm(ws.vv)
+            isfinite(β) ||
+                return Inf, -Inf, ℓ
+            if β > 0
+                second = own(ws.vv)
+                g      = zeros(second.dim + 1)
+                g[1]   = β
+                a      = second.damped(μ, g)
+                second.len(a) <= alpha * ℓ ||
+                    return Inf, -Inf, ℓ
+                second.move!(ws.va, a)
+                ws.δx .+= ws.va ./ 2
+                ℓ       = norm(ws.δx)
+            end
+        end
     end
 
     # ---- the residual at the step ----
-    model.move!(ws.δx, s)
     ws.xn .= x .+ ws.δx
     resn   = norm(residual!(ws.rn, ws.xn))
 
@@ -307,5 +360,5 @@ function _trial!(residual!, model, ws, x, r, res, y, μ; accelerate::Bool, alpha
     #      step in exact arithmetic, but with a Jacobian that is singular to rounding the computed one can
     #      be negative, and the ratio of two negative numbers would accept a step that raises ‖F‖. With
     #      the size, the ratio has the sign of the actual reduction ----
-    return resn, (res^2 - resn^2) / abs(model.predicted(y)), s
+    return resn, (res^2 - resn^2) / abs(model.predicted(y)), ℓ
 end
