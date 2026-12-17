@@ -336,6 +336,25 @@ end
         end
     end
 
+    @testset "the longest step goes on from a singular Jacobian, at any radius" begin
+        # at x₁ = 0 the Jacobian is [-1 1; 0 0], and the GMRES step the shortest least-squares solution; the
+        # residual stops a search that would not end, after a thousand calls
+        calls = Ref(0)
+        function singular!(out, x)
+            calls[] += 1
+            calls[] > 1000 && error("the search does not end")
+            out[1] = x[2] - x[1]
+            out[2] = x[1]^2 - 1
+            return out
+        end
+        for Δ in (1e-2, 1.0, Inf)
+            calls[] = 0
+            s = search(singular!, [0.0, 1.0]; jacobian=:ad, Δ=Δ, trust=:scan, scan=:longest, tol=1e-12)
+            @test s.out.status === :converged
+            @test abs.(s.x) ≈ [1.0, 1.0]
+        end
+    end
+
     @testset "every accepted step has a ratio above eta" begin
         for η in (1e-3, 0.1, 0.5, 0.9)
             t = search(two!, [1.8, 0.7]; jacobian=:ad, Δ=0.9, eta=η, tol=1e-12).trace

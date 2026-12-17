@@ -10,17 +10,19 @@
 # step and turning it towards steepest descent. If the least-squares solution lies inside the trust
 # region it is the answer; otherwise μ is the root of ‖y(μ)‖ = Δ, which decreases monotonically in
 # μ and is found by bisection on [0, ‖p‖ max(d) / Δ], an interval where ‖y(μ)‖ ≤ ‖p‖ max(d) / μ
-# guarantees a sign change. Returns y, whether it lies on the boundary, and μ, zero inside. The SVD
-# of H is given, to be reused for several radii in the same space.
+# guarantees a sign change. When H is singular the least-squares solution is the shortest one, with
+# no part along the directions of zero singular value, to which y(μ) tends as μ goes to zero.
+# Returns y, whether it lies on the boundary, and μ, zero inside. The SVD of H is given, to be reused
+# for several radii in the same space.
 function _hookstep(SH::SVD, g::Vector, Δ::Real)
     U, d, V = SH
     p       = U' * g
 
     # ---- ‖y(μ)‖ - Δ, decreasing in μ ----
-    fun(μ) = norm(p .* d ./ (d.^2 .+ μ)) - Δ
+    fun(μ) = norm(ifelse.(d .> 0, p .* d ./ (d.^2 .+ μ), 0.0)) - Δ
 
     # ---- least-squares solution, if inside the trust region ----
-    fun(0.0) <= 0 && return V * (p ./ d), false, 0.0
+    fun(0.0) <= 0 && return V * ifelse.(d .> 0, p ./ d, 0.0), false, 0.0
 
     # ---- boundary: root of fun by bisection ----
     lo = 0.0
