@@ -36,6 +36,10 @@
 # counted products by J and applications of M⁻¹. It returns
 #   dim            the dimension of the Krylov space,
 #   krylov         the relative residual of the GMRES step after each Arnoldi step,
+#   path(μ)        the coordinates y(μ) of the step of multiplier μ on the path of the hookstep, the
+#                  GMRES step for μ = 0,
+#   multiplier(ℓ)  the multiplier μ of the step of length ℓ on that path, zero from the length of the
+#                  GMRES step on,
 #   hook(Δ)        the coordinates y of the hookstep of radius Δ, whether it lies on the boundary, and
 #                  its multiplier μ, the GMRES step for Δ = ∞,
 #   damped(μ, c)   the coordinates z of the solution of (HᵀH + μ I) z = Hᵀ c in the metric of the step,
@@ -93,7 +97,9 @@ function _model(r, ws, product!, precondition!; precond, flexible, bound, krylov
 
     # ---- the hookstep (3) for any radius, from the SVD of H in the metric of the step ----
     SH = svd(Hn * Ri)
-    hook(Δ)       = (h = _hookstep(SH, g, Δ); (Ri * h[1], h[2], h[3]))
+    path(μ)       = Ri * _path(SH, g, μ)
+    multiplier(ℓ) = _multiplier(SH, g, ℓ)
+    hook(Δ)       = (μ = multiplier(Δ); (path(μ), μ > 0, μ))
     damped(μ, c)  = Ri * (SH.V * (SH.S ./ (SH.S.^2 .+ μ) .* (SH.U' * c)))
     jv!(out, y)   = lincomb!(out, ws.Q, Hn * y)
     len(y)        = norm(Rm * y)
@@ -103,15 +109,17 @@ function _model(r, ws, product!, precondition!; precond, flexible, bound, krylov
     predicted(y)  = β^2 - norm(g - Hn * y)^2
     slope(y)      = -β * (Hn * y)[1]
 
-    return (dim       = m,
-            krylov    = krylov,
-            hook      = hook,
-            damped    = damped,
-            jv!       = jv!,
-            len       = len,
-            move!     = move!,
-            predicted = predicted,
-            slope     = slope,
-            condition = condition,
-            lost      = lost)
+    return (dim        = m,
+            krylov     = krylov,
+            path       = path,
+            multiplier = multiplier,
+            hook       = hook,
+            damped     = damped,
+            jv!        = jv!,
+            len        = len,
+            move!      = move!,
+            predicted  = predicted,
+            slope      = slope,
+            condition  = condition,
+            lost       = lost)
 end

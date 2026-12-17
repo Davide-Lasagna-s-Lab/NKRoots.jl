@@ -7,9 +7,10 @@
 #   globalisation=:hookstep, trust=:dennis      the hookstep, with the update of the radius of Dennis
 #                                               and Schnabel (1996, Algorithm A6.4.5), which doubles
 #                                               it within a Newton step while the model predicts well
-#   globalisation=:hookstep, trust=:scan        the hookstep at several radii, in the same Krylov space:
-#                                               the one of smallest residual, scan=:greedy, or the
-#                                               longest that lowers the residual, scan=:longest
+#   globalisation=:hookstep, trust=:scan        several hooksteps of the same Krylov space: the one of
+#                                               smallest residual among thirteen radii, scan=:greedy,
+#                                               or the longest that lowers the residual, by a scan of
+#                                               its multiplier μ, scan=:longest
 #   globalisation=:backtracking                 the GMRES step, halved until the residual falls enough
 #   globalisation=:none                         the GMRES step, classical Newton
 #
@@ -305,82 +306,87 @@ function _greedy(trial!, model, ws, Δ; Δmax, eta, Δmin)
 end
 
 
-# trust=:scan, scan=:longest: the largest radius whose hookstep lowers ‖F‖, ρ > eta, found by
-# expansion and bisection in log Δ. From Δ, the length of the last accepted step, the radius doubles
-# while the trial is accepted, up to Δmax and to the length of the GMRES step, which every larger
-# radius gives, or it halves while the trial is rejected, until one is accepted or the radius falls
-# below Δmin. The bracket between the largest accepted radius and the smallest rejected one is then
-# halved in log Δ until its ends are within a factor √2. Every accepted radius stays below every
-# rejected one, and the largest accepted trial is kept; the next radius is the length of its step.
-# It takes a few residuals where a scan of the radii of SCAN takes up to thirteen. The longest step
-# may lower ‖F‖ less now and keep longer steps open after it, as in the delayed gratification of
-# Transtrum, Machta and Sethna (2011, section VIII C) for the damping of Levenberg–Marquardt
+# trust=:scan, scan=:longest: the longest step y(μ) of the path of the hookstep that lowers ‖F‖,
+# ρ > eta, the step of the smallest such μ, found by a scan of μ in the same Krylov space. The step
+# shortens as μ grows, and each trial takes the μ whose step has a chosen length. The first step is as
+# long as Δ, the length of the last accepted step, or is the GMRES step, μ = 0, if that is shorter.
+# While the trials are accepted μ decreases, so that the step doubles in length, down to μ = 0 or to
+# the step of length Δmax. While they are rejected μ increases, so that the step halves in length,
+# until one is accepted or the step falls below Δmin. The scan then tries the geometric mean of the
+# lengths of the steps of the smallest μ accepted and of the largest μ rejected, until the two are
+# within a factor √2. Every accepted μ stays above every rejected one, and the step of the smallest μ
+# accepted is kept; its length is the next Δ. The scan takes a few residuals where one of the radii of
+# SCAN takes up to thirteen. The longest step may lower ‖F‖ less now and keep longer steps open after
+# it, as in the delayed gratification of Transtrum, Machta and Sethna (2011, section VIII C) for the
+# damping of Levenberg–Marquardt
 function _longest(trial!, model, ws, Δ; Δmax, eta, Δmin)
-    yN, _ = model.hook(Inf)
-    ℓN    = isfinite(model.len(yN)) ? model.len(yN) : Inf
-    cap   = min(Δmax, ℓN)
-    tried = Tuple{Float64, Float64}[] # radius and ratio of every trial
-    best  = 0                         # the accepted trial of largest radius
-    yb    = yN                        # its velocity
-    ℓb    = NaN                       # the length of its step
-    atb   = false                     # whether it lies on the boundary
+    # ---- the length of the GMRES step, the step of μ = 0, and the longest step of the scan ----
+    ℓN  = model.len(model.path(0.0))
+    ℓN  = isfinite(ℓN) ? ℓN : Inf
+    cap = min(Δmax, ℓN)
+
+    tried = Tuple{Float64, Float64}[] # length and ratio of every trial
+    best  = 0                         # the accepted trial of smallest μ
+    μa    = Inf                       # its multiplier
+    ℓa    = 0.0                       # the length of its step
+    ℓb    = NaN                       # that length with the acceleration
     resb  = Inf                       # and its residual norm
-    lo    = 0.0                       # the largest accepted radius
-    hi    = Inf                       # the smallest rejected radius
-    ρr    = min(Δ, cap)               # the radius of the next trial
-    isfinite(ρr) || (ρr = model.len(yN))
+    ℓr    = Inf                       # the length of the step of the largest μ rejected
+    ℓ     = min(Δ, cap)               # the length of the step of the next trial
+    isfinite(ℓ) ||
+        (ℓ = model.len(model.path(0.0)))
 
     while true
-        # ---- one trial: an accepted one is the longest so far, since it lies below hi ----
-        # at the length ℓN of the GMRES step the step is the GMRES step itself, as in the greedy scan
-        y, at, μ  = model.hook(ρr < ℓN ? ρr : Inf)
-        res, q, ℓs = trial!(y, μ)
-        push!(tried, (ρr, q))
-        if q > eta
+        # ---- one trial, the step of length ℓ on the path, at ℓN the GMRES step itself as in the greedy
+        #      scan; an accepted one has the smallest μ so far, since no longer step was accepted ----
+        μ          = ℓ < ℓN ? model.multiplier(ℓ) : 0.0
+        res, ρ, ℓs = trial!(model.path(μ), μ)
+        push!(tried, (ℓ, ρ))
+        if ρ > eta
             best   = length(tried)
-            yb     = y
+            μa     = μ
+            ℓa     = ℓ
             ℓb     = ℓs
-            atb    = at
             resb   = res
-            lo     = ρr
             ws.xb .= ws.xn
             ws.rb .= ws.rn
         else
-            hi = ρr
+            ℓr = ℓ
         end
 
-        # ---- the next radius: double while none is rejected, halve while none is accepted, then
-        #      bisect in log Δ until the bracket is within a factor √2 ----
-        if hi == Inf
-            lo >= cap &&
+        # ---- the next μ, by the length of its step: twice as long while none is rejected, half as long
+        #      while none is accepted, then the geometric mean of the two lengths until they are within
+        #      a factor √2 ----
+        if ℓr == Inf
+            ℓa >= cap &&
                 break
-            ρr = min(2lo, cap)
+            ℓ = min(2ℓa, cap)
         elseif best == 0
-            ρr = hi / 2
-            ρr >= Δmin ||
+            ℓ = ℓr / 2
+            ℓ >= Δmin ||
                 return (accepted   = false,
                         steplength = ℓb,
                         kind       = "hook",
                         ρ          = NaN,
-                        used       = ρr,
-                        Δ          = ρr,
+                        used       = ℓ,
+                        Δ          = ℓ,
                         x          = ws.xb,
                         r          = ws.rb,
                         res        = resb,
                         trials     = tried)
         else
-            hi > sqrt(2) * lo ||
+            ℓr > sqrt(2) * ℓa ||
                 break
-            ρr = sqrt(lo * hi)
+            ℓ = sqrt(ℓa * ℓr)
         end
     end
 
     return (accepted   = true,
             steplength = ℓb,
-            kind       = atb ? "hook" : "newton",
+            kind       = μa > 0 ? "hook" : "newton",
             ρ          = tried[best][2],
             used       = tried[best][1],
-            Δ          = min(model.len(yb), Δmax),
+            Δ          = min(model.len(model.path(μa)), Δmax),
             x          = ws.xb,
             r          = ws.rb,
             res        = resb,

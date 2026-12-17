@@ -74,10 +74,11 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   one shrinks the radius by a quadratic fit to between a tenth and a half, an accepted hookstep
   doubles it within the iteration while the model predicts the fall to a tenth, keeping a doubled
   trial only if it is lower, and the kept trial halves, keeps or doubles the radius of the next
-  iteration; `trust=:scan` chooses the radius among several trials in the same Krylov space: the one of
-  smallest residual among thirteen radii, `scan=:greedy`, or the largest radius whose step has a
-  ratio above `eta`, found to a factor √2 by expansion and bisection, `scan=:longest`. The longest
-  step may lower the residual less now and leave room for longer steps after it.
+  iteration; `trust=:scan` chooses among several trials in the same Krylov space: the hookstep of
+  smallest residual among thirteen radii, `scan=:greedy`, or the longest step of the path of the
+  hookstep, that of the smallest multiplier μ ≥ 0, whose ratio is above `eta`, found by a scan of μ
+  to a factor √2 in the length of the step, `scan=:longest`. The longest step may lower the residual
+  less now and leave room for longer steps after it.
 - `acceleration=:geodesic` adds to every hookstep v the geodesic acceleration of Transtrum and
   Sethna (2012), a/2 with a the damped solution of J a = -F''[v, v], at one more residual per
   trial; a trial is rejected if ‖a‖ > `alpha` ‖v‖. It needs the hookstep, with a rule other than

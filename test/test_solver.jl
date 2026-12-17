@@ -71,7 +71,8 @@ end
     t = Trace()
     nkroot!(F!, A, x; precond=M, bound=:coordinates, Δ=Δ, Δmax=Δ, maxiter=1, krylov_tol=1e-12,
             krylov_dim=n, verbose=false, callback=t)
-    u = NKRoots._hookstep(svd(A ./ M.d'), c, Δ)[1]
+    S = svd(A ./ M.d')
+    u = NKRoots._path(S, c, NKRoots._multiplier(S, c, Δ))
     @test abs(norm(M.d .* x) - Δ) < 1e-10*Δ
     @test abs(norm(x) - Δ) > 1e-3*Δ
     @test norm(x - u ./ M.d) < 1e-8*Δ

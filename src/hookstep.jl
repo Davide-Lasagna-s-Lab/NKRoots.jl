@@ -1,39 +1,48 @@
 # The trust-region problem in the Krylov space, as in ReSolver.jl.
 #
 # With the SVD H = U D Vᵀ and p = Uᵀg, min ‖g - H y‖ subject to ‖y‖ ≤ Δ decouples along the
-# singular directions. Its solution is
+# singular directions. Its solution is a step of the path of the hookstep,
 #
 #     y(μ) = V (p d / (d² + μ)),     ‖y(μ)‖ = ‖p d / (d² + μ)‖,
 #
 # where μ ≥ 0 is the Lagrange multiplier of the constraint: μ = 0 gives the least-squares (GMRES)
 # solution V (p / d), and larger μ damp the directions of small singular values, shortening the
-# step and turning it towards steepest descent. If the least-squares solution lies inside the trust
-# region it is the answer; otherwise μ is the root of ‖y(μ)‖ = Δ, which decreases monotonically in
-# μ and is found by bisection on [0, ‖p‖ max(d) / Δ], an interval where ‖y(μ)‖ ≤ ‖p‖ max(d) / μ
-# guarantees a sign change. When H is singular the least-squares solution is the shortest one, with
-# no part along the directions of zero singular value, to which y(μ) tends as μ goes to zero.
-# Returns y, whether it lies on the boundary, and μ, zero inside. The SVD of H is given, to be reused
-# for several radii in the same space.
-function _hookstep(SH::SVD, g::Vector, Δ::Real)
+# step and turning it towards steepest descent. When H is singular the least-squares solution is the
+# shortest one, with no part along the directions of zero singular value, to which the path tends as
+# μ goes to zero. The SVD of H is given, to be reused for several μ in the same space.
+
+# the step y(μ) of the path
+function _path(SH::SVD, g::Vector, μ::Real)
     U, d, V = SH
     p       = U' * g
 
-    # ---- ‖y(μ)‖ - Δ, decreasing in μ ----
-    fun(μ) = norm(ifelse.(d .> 0, p .* d ./ (d.^2 .+ μ), 0.0)) - Δ
+    # at μ = 0 the least-squares solution, without the squares of small singular values
+    return μ == 0 ? V * ifelse.(d .> 0, p ./ d, 0.0) : V * (p .* d ./ (d.^2 .+ μ))
+end
 
-    # ---- least-squares solution, if inside the trust region ----
-    fun(0.0) <= 0 && return V * ifelse.(d .> 0, p ./ d, 0.0), false, 0.0
+# the multiplier μ of the step of length ℓ, zero if the least-squares solution is no longer than ℓ.
+# Otherwise it is the root of ‖y(μ)‖ = ℓ, found by bisection, since the length decreases
+# monotonically in μ, on [0, ‖p‖ max(d) / ℓ], where ‖y(μ)‖ ≤ ‖p‖ max(d) / μ guarantees a sign change
+function _multiplier(SH::SVD, g::Vector, ℓ::Real)
+    U, d, _ = SH
+    p       = U' * g
 
-    # ---- boundary: root of fun by bisection ----
+    # ---- ‖y(μ)‖ - ℓ, decreasing in μ ----
+    fun(μ) = norm(ifelse.(d .> 0, p .* d ./ (d.^2 .+ μ), 0.0)) - ℓ
+
+    # ---- the least-squares solution, if it is no longer than ℓ ----
+    fun(0.0) <= 0 && return 0.0
+
+    # ---- the root of fun by bisection ----
     lo = 0.0
-    hi = norm(p) * maximum(d) / Δ
+    hi = norm(p) * maximum(d) / ℓ
     for _ in 1:100
         μ = (lo + hi) / 2
         fun(μ) > 0 ? (lo = μ) : (hi = μ)
     end
 
-    # hi keeps ‖y‖ ≤ Δ
-    return V * (p .* d ./ (d.^2 .+ hi)), true, hi
+    # hi keeps ‖y‖ ≤ ℓ
+    return hi
 end
 
 # R and R⁻¹ for the length of a step, ‖Zₙ y‖ = ‖R y‖ with Zₙ the vectors zⱼ = M⁻¹ qⱼ, without the

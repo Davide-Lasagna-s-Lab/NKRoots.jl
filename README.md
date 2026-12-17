@@ -412,7 +412,7 @@ available, and the hookstep has variants.
 | `globalisation=:hookstep`, `trust=:classical` | the best step of the Krylov space within a radius, which moves after each trial |
 | `globalisation=:hookstep`, `trust=:dennis` | the same, with the radius of Dennis and Schnabel, doubled within the iteration while the model predicts well |
 | `globalisation=:hookstep`, `trust=:scan`, `scan=:greedy` | the same at thirteen radii, keeping the smallest residual |
-| `globalisation=:hookstep`, `trust=:scan`, `scan=:longest` | the same at the largest radius that still lowers the residual |
+| `globalisation=:hookstep`, `trust=:scan`, `scan=:longest` | the longest of these steps that still lowers the residual, by a scan of their multiplier $\mu$ |
 | `acceleration=:geodesic`, with every rule but `trust=:dennis` | a hookstep with a second-order correction |
 
 All of them build the same Krylov space and differ in the trials they make inside it. A trial costs
@@ -646,8 +646,8 @@ nkroot!(bratu!, guess(); Δ=1.0, trust=:dennis, settings...)
 
 ### The scan rules
 
-With `trust=:scan` the radius is chosen among several trials of the same iteration, in the same
-Krylov space. The next radius is the length of the step that was kept.
+With `trust=:scan` the step is chosen among several trials of the same iteration, in the same Krylov
+space. The next radius is the length of the step that was kept.
 
 With `scan=:greedy`, the default scan, the hooksteps at the thirteen radii $\Delta\,2^{j/2}$,
 $j = -6, \dots, 6$, are all tried, from $\Delta/8$ to $8\Delta$. Radii above `Δmax` or above the
@@ -661,13 +661,18 @@ nkroot!(bratu!, guess(); Δ=1.0, trust=:scan, scan=:greedy, settings...)
 # (status = :converged, iter = 12, res = 1.5699714843923932e-10)
 ```
 
-With `scan=:longest` the search keeps the largest radius whose step is still accepted, ρ > `eta`.
-It doubles the radius while trials are accepted, or halves it while they are rejected, and then
-bisects in $\log\Delta$ until the largest accepted and the smallest rejected radius are within a
-factor $\sqrt2$. This takes a few residuals per iteration. The longest step may lower the residual
-less than a shorter one. The idea is that of the delayed gratification of Transtrum, Machta and
-Sethna [6], who observe for the Levenberg–Marquardt method that, in a narrow curved canyon, the
-longest step that still descends gains little at first and reaches the solution in fewer steps.
+With `scan=:longest` the search keeps the longest hookstep that is still accepted, ρ > `eta`. The
+hooksteps of all radii lie on one path, described by their multiplier $\mu \ge 0$. At $\mu = 0$ the
+step is the GMRES step, and as $\mu$ grows it shortens and turns towards steepest descent
+([how it works](#the-trust-region-subproblem)). The search scans $\mu$, and chooses each trial by the
+length of its step. The first trial is as long as the last accepted step. The search then lowers
+$\mu$ while the trials are accepted, so that the step doubles in length, or raises it while they are
+rejected, so that the step halves, and it bisects until the longest accepted step and the shortest
+rejected one are within a factor $\sqrt2$. This takes a few residuals per iteration. The longest
+step may lower the residual less than a shorter one. The idea is that of the delayed gratification
+of Transtrum, Machta and Sethna [6], who observe for the Levenberg–Marquardt method that, in a
+narrow curved canyon, the longest step that still descends gains little at first and reaches the
+solution in fewer steps.
 
 ```julia
 nkroot!(bratu!, guess(); Δ=1.0, trust=:scan, scan=:longest, settings...)
@@ -1624,14 +1629,17 @@ GMRES step, are tried once each. The trial of smallest residual among those with
 accepted, and the next radius is the length of its step. If none has $\rho > \eta$ the scan is
 repeated from one eighth of the smallest radius tried.
 
-*The longest step*, `trust=:scan, scan=:longest`. The search looks for the largest radius with
-$\rho > \eta$. From $\Delta$ it doubles the radius while trials are accepted, up to
-$\Delta_{\max}$ and to the length of the GMRES step, or halves it while they are rejected. Once it
-holds an accepted radius $\Delta_a$ and a rejected one $\Delta_r > \Delta_a$ it tries their
-geometric mean $\sqrt{\Delta_a\Delta_r}$, which replaces one of the two, until
-$\Delta_r \le \sqrt2\,\Delta_a$. The accepted trial of largest radius is kept, and the next radius
-is the length of its step. The bisection assumes that the accepted radii lie below the rejected
-ones, and it returns an accepted step in any case.
+*The longest step*, `trust=:scan, scan=:longest`. The search looks for the longest step of the path
+$s(\mu)$ of (6) with $\rho > \eta$, which is the one of the smallest such $\mu$, since
+$\ell(\mu) = \lVert s(\mu)\rVert$ decreases. The multiplier has no natural scale, and no factor takes
+it to the GMRES step, $\mu = 0$, so the scan chooses each $\mu$ by its length $\ell(\mu)$, with the
+root finder of the hookstep. The first $\mu$ has $\ell = \Delta$, or is zero if the GMRES step is
+shorter. While the trials are accepted $\ell$ doubles, up to $\Delta_{\max}$ and to the GMRES step,
+and while they are rejected it halves. Once the scan holds an accepted $\mu_a$ and a rejected
+$\mu_r < \mu_a$ it tries the $\mu$ of length $\sqrt{\ell(\mu_a)\,\ell(\mu_r)}$, which replaces one of
+the two, until $\ell(\mu_r) \le \sqrt2\,\ell(\mu_a)$. The step of $\mu_a$ is kept, and the next
+$\Delta$ is its length. The bisection assumes that the accepted $\mu$ lie above the rejected ones, and
+it returns an accepted step in any case.
 
 ### The acceptance test of backtracking
 
@@ -1784,7 +1792,7 @@ box for what it costs.
 julia --project -e 'using Pkg; Pkg.test()'
 ```
 
-The tests are in five files beside the unit tests of the Jacobians and of the solver.
+The tests are in six files beside the unit tests of the Jacobians and of the solver.
 
 - [`test/test_claims.jl`](test/test_claims.jl) holds one test per claim on the behaviour of the
   solver, named after the claim.
@@ -1796,6 +1804,9 @@ The tests are in five files beside the unit tests of the Jacobians and of the so
   trials at every Newton step. On searches of up to fifty unknowns, with Krylov spaces that do not
   fill the space and with a preconditioner, it checks every trial against the rules: each rejection,
   doubling and return to the trial before, and the radius of the next iteration.
+- [`test/test_longest.jl`](test/test_longest.jl) checks the steps $s(\mu)$ of the path of the hookstep
+  and the multiplier of a given length against dense algebra, and every trial of `scan=:longest`
+  against the rules of the scan.
 - [`test/test_preconditioning.jl`](test/test_preconditioning.jl) checks the preconditioner and the
   length of the step against dense algebra. On problems of a few unknowns, with a Krylov space that
   fills the space, the step that the solver takes is compared with the Newton step, with the
