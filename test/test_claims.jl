@@ -347,9 +347,9 @@ end
             out[2] = x[1]^2 - 1
             return out
         end
-        for Δ in (1e-2, 1.0, Inf)
+        for start in (:length, :multiplier), Δ in (1e-2, 1.0, Inf)
             calls[] = 0
-            s = search(singular!, [0.0, 1.0]; jacobian=:ad, Δ=Δ, trust=:scan, scan=:longest, tol=1e-12)
+            s = search(singular!, [0.0, 1.0]; jacobian=:ad, Δ=Δ, trust=:scan, scan=:longest, scan_start=start, tol=1e-12)
             @test s.out.status === :converged
             @test abs.(s.x) ≈ [1.0, 1.0]
         end
@@ -402,8 +402,9 @@ end
         end
     end
 
-    @testset "scan must be :greedy or :longest" begin
+    @testset "scan must be :greedy or :longest, and scan_start :length or :multiplier" begin
         @test_throws ArgumentError search(two!, [2.5, 2.0]; jacobian=:ad, trust=:scan, scan=:largest)
+        @test_throws ArgumentError search(two!, [2.5, 2.0]; jacobian=:ad, trust=:scan, scan=:longest, scan_start=:radius)
     end
 end
 

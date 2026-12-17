@@ -40,9 +40,9 @@ export nkroot!
 
 """
     nkroot!(F!, J, x; precond=nothing, flexible=false, bound=:step, krylov_dim=50, krylov_tol=1e-3,
-            globalisation=:hookstep, trust=:classical, scan=:greedy, acceleration=:none,
-            acceleration_space=:step, alpha=0.75, Δ=1e-2, Δmax=Inf, eta=1e-3, maxiter=20, tol=1e-10,
-            verbose=true, io=stdout, callback=info -> false)
+            globalisation=:hookstep, trust=:classical, scan=:greedy, scan_start=:length,
+            acceleration=:none, acceleration_space=:step, alpha=0.75, Δ=1e-2, Δmax=Inf, eta=1e-3,
+            maxiter=20, tol=1e-10, verbose=true, io=stdout, callback=info -> false)
             -> (; status, iter, res)
 
 Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the root.
@@ -79,6 +79,9 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   hookstep, that of the smallest multiplier μ ≥ 0, whose ratio is above `eta`, found by a scan of μ
   to a factor √2 in the length of the step, `scan=:longest`. The longest step may lower the residual
   less now and leave room for longer steps after it.
+- `scan_start=:length` starts each scan of the longest step from a step as long as the last accepted
+  one, and from the length `Δ` at the first iteration; `scan_start=:multiplier` starts it from the
+  multiplier μ of the last accepted step, and from the GMRES step, μ = 0, at the first iteration.
 - `acceleration=:geodesic` adds to every hookstep v the geodesic acceleration of Transtrum and
   Sethna (2012), a/2 with a the damped solution of J a = -F''[v, v], at one more residual per
   trial; a trial is rejected if ‖a‖ > `alpha` ‖v‖. It needs the hookstep, with a rule other than
@@ -89,6 +92,7 @@ Solve `F(x) = 0` by Newton–Krylov from the guess `x`, overwritten with the roo
   `krylov_tol` and the preconditioner of the step, at the products with `J` of that space for
   every accelerated trial. It needs `bound=:step`.
 - `Δ`, `Δmax`: initial and largest trust-region radius; `Δmax` also caps the step of backtracking.
+  With `scan_start=:multiplier` the search has no use for `Δ`.
 - `eta`: smallest ratio of the actual to the predicted reduction of `‖r‖²` for a step to be
   accepted, by the hookstep with every rule but `trust=:dennis`, and by backtracking.
 - The search stops when `‖r‖ < tol`, after `maxiter` iterations, when no step is accepted, or when
@@ -128,6 +132,7 @@ function nkroot!(F!, J, x; precond=nothing,
                            globalisation::Symbol=:hookstep,
                            trust::Symbol=:classical,
                            scan::Symbol=:greedy,
+                           scan_start::Symbol=:length,
                            acceleration::Symbol=:none,
                            acceleration_space::Symbol=:step,
                            alpha::Real=0.75,
@@ -149,6 +154,8 @@ function nkroot!(F!, J, x; precond=nothing,
         throw(ArgumentError("trust must be :classical, :delayed, :dennis or :scan"))
     scan in (:greedy, :longest) ||
         throw(ArgumentError("scan must be :greedy or :longest"))
+    scan_start in (:length, :multiplier) ||
+        throw(ArgumentError("scan_start must be :length or :multiplier"))
     acceleration in (:none, :geodesic) ||
         throw(ArgumentError("acceleration must be :none or :geodesic"))
     acceleration === :none || globalisation === :hookstep ||
@@ -160,8 +167,10 @@ function nkroot!(F!, J, x; precond=nothing,
     acceleration_space === :step || bound === :step ||
         throw(ArgumentError("acceleration_space=:own needs bound=:step"))
 
-    # ---- the first radius obeys the largest one, as all the others do ----
+    # ---- the first radius obeys the largest one, as all the others do, and the multiplier of the last
+    #      accepted step starts from that of the GMRES step ----
     Δ = min(Δ, Δmax)
+    μ = 0.0
 
     # ---- the calls of the arguments, counted: residuals, products with J, applications of M⁻¹, moves of J,
     #      moves of M, calls of gram, and the calls of F made by J since the start ----
@@ -225,13 +234,15 @@ function nkroot!(F!, J, x; precond=nothing,
         trial! = (y, μ) -> _trial!(residual!, model, ws, x, r, res, y, μ; accelerate=acceleration === :geodesic,
                                                                         alpha=alpha,
                                                                         own=own)
-        t      = _step(trial!, model, ws, Δ; globalisation=globalisation,
-                                             trust=trust,
-                                             scan=scan,
-                                             Δmax=Δmax,
-                                             eta=eta,
-                                             Δmin=eps() * (1 + norm(x)))
+        t      = _step(trial!, model, ws, Δ, μ; globalisation=globalisation,
+                                                trust=trust,
+                                                scan=scan,
+                                                scan_start=scan_start,
+                                                Δmax=Δmax,
+                                                eta=eta,
+                                                Δmin=eps() * (1 + norm(x)))
         Δ      = t.Δ
+        μ      = t.μ
         t.accepted || (status = :collapsed; break)
 
         # ---- the cosine of the angle between the move of x and the move of the iteration before, in the dot

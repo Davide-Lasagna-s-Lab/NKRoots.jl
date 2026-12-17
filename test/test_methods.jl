@@ -2,9 +2,9 @@
 # tests of Newton's method: a quadratic, the two equations of the README, arctan from far, the Rosenbrock function,
 # Powell's badly scaled function, the helical valley of Fletcher and Powell, a narrow valley along a parabola, the
 # Broyden tridiagonal function, the Bratu problem with a preconditioner, and a linear system. The methods are the
-# hookstep with the classical rule, the rule of Dennis and Schnabel and the greedy and the longest scans, the classical
-# rule and the longest scan with the geodesic acceleration, backtracking and classical Newton; the Jacobians are dual
-# numbers and forward and central differences. Every search must converge to a root, but for the failures listed,
+# hookstep with the classical rule, the rule of Dennis and Schnabel and the greedy and the longest scans, the longest
+# from the length and from the multiplier of the last step, the classical rule and the longest scan with the geodesic
+# acceleration, backtracking and classical Newton; the Jacobians are dual numbers and forward and central differences. Every search must converge to a root, but for the failures listed,
 # and every search must keep the invariants of its trace.
 module MethodsTest
 
@@ -94,6 +94,7 @@ const METHODS = [
     (name = "dennis",             kw = (trust=:dennis,)),
     (name = "greedy",             kw = (trust=:scan, scan=:greedy)),
     (name = "longest",            kw = (trust=:scan, scan=:longest)),
+    (name = "longest, from μ",    kw = (trust=:scan, scan=:longest, scan_start=:multiplier)),
     (name = "classical+geodesic", kw = (trust=:classical, acceleration=:geodesic)),
     (name = "longest+geodesic",   kw = (trust=:scan, scan=:longest, acceleration=:geodesic)),
     (name = "backtracking",       kw = (globalisation=:backtracking,)),

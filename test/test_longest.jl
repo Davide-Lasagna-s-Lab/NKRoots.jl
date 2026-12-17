@@ -1,9 +1,11 @@
 # trust=:scan, scan=:longest: the longest step of the path of the hookstep that lowers ‖F‖, found by a
 # scan of its multiplier μ. The path and the multiplier of a length are checked against dense algebra.
 # The trials of every iteration are then replayed by the rules of the scan, written here apart from
-# NKRoots: the length of the first one, twice the length while none is rejected, half while none is
-# accepted, then the geometric mean of the longest accepted and of the shortest rejected length, until
-# the two are within a factor √2. The longest accepted trial must be the step taken.
+# NKRoots: the length of the first one, that of the last accepted step with scan_start=:length or that
+# of the step of its multiplier with scan_start=:multiplier, twice the length while none is rejected,
+# half while none is accepted, then the geometric mean of the longest accepted and of the shortest
+# rejected length, until the two are within a factor √2. The longest accepted trial must be the step
+# taken.
 module LongestTest
 
 using LinearAlgebra
@@ -136,14 +138,15 @@ end
 
 @testset "every trial follows the rules of the scan, and the step taken is the dense one" begin
     events = Dict("doubled" => 0, "halved" => 0, "mean" => 0)
-    for p in PROBLEMS, (Δ, Δmax) in ((1.0, Inf), (1e-3, Inf), (Inf, Inf), (1.0, 0.1))
-        @testset "$(p.name), Δ = $Δ, Δmax = $Δmax" begin
+    for p in PROBLEMS, start in (:length, :multiplier), (Δ, Δmax) in ((1.0, Inf), (1e-3, Inf), (Inf, Inf), (1.0, 0.1))
+        @testset "$(p.name), scan_start = $start, Δ = $Δ, Δmax = $Δmax" begin
             t   = Trace(keep=true)
             out = nkroot!(p.F!, copy(p.x₀); jacobian=:ad,
                                             krylov_dim=length(p.x₀),
                                             krylov_tol=0.0,
                                             trust=:scan,
                                             scan=:longest,
+                                            scan_start=start,
                                             Δ=Δ,
                                             Δmax=Δmax,
                                             tol=1e-10,
@@ -152,6 +155,7 @@ end
                                             callback=t)
             @test out.status === :converged
 
+            μ = 0.0 # the multiplier of the last accepted step, that of the Newton step at the start
             for k in 2:length(t)
                 # ---- the Newton system at the point the iteration starts from ----
                 x   = t.x[k - 1]
@@ -160,15 +164,16 @@ end
                 ℓN  = norm(step(J, r, 0.0))
                 cap = min(Δmax, ℓN)
 
-                # ---- the first trial is as long as the last accepted step, the others follow the rules,
-                #      and the longest accepted one is the step taken ----
+                # ---- the first trial is as long as the last accepted step, or has its multiplier, the others
+                #      follow the rules, and the longest accepted one is the step taken ----
                 trials = [t.trials[k]; (t.radius[k], t.ratio[k])]
-                ℓ      = replay(trials, min(t.radius[k - 1], cap), cap, 1e-3, events)
+                ℓ₁     = start === :length ? t.radius[k - 1] : norm(step(J, r, μ))
+                ℓ      = replay(trials, min(ℓ₁, cap), cap, 1e-3, events)
                 @test isapprox(ℓ, t.radius[k]; rtol=1e-7)
 
                 # ---- which is the step of the path of that length ----
-                δ = step(J, r, multiplier(J, r, ℓ))
-                @test isapprox(t.x[k] - x, δ; rtol=1e-5, atol=1e-11*(1 + norm(x)))
+                μ = multiplier(J, r, ℓ)
+                @test isapprox(t.x[k] - x, step(J, r, μ); rtol=1e-5, atol=1e-11*(1 + norm(x)))
             end
         end
     end

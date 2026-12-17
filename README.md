@@ -281,6 +281,7 @@ The step, in [Globalisation](#globalisation).
 | `Δ` | `1e-2` | first radius of the trust region, capped by `Δmax` | hookstep |
 | `trust` | `:classical` | `:classical`, `:delayed`, `:dennis` or `:scan`, the rule of the radius | hookstep |
 | `scan` | `:greedy` | `:greedy` or `:longest`, the trial that a scan keeps | hookstep with `trust=:scan` |
+| `scan_start` | `:length` | `:length` or `:multiplier`, what the first trial of a scan takes from the last accepted step | hookstep with `scan=:longest` |
 | `acceleration` | `:none` | `:none` or `:geodesic`, the second-order correction | hookstep |
 | `acceleration_space` | `:step` | `:step` or `:own`, the Krylov space in which the acceleration is solved | `acceleration=:geodesic` |
 | `alpha` | `0.75` | longest acceleration accepted, relative to the velocity | `acceleration=:geodesic` |
@@ -677,6 +678,16 @@ solution in fewer steps.
 ```julia
 nkroot!(bratu!, guess(); Δ=1.0, trust=:scan, scan=:longest, settings...)
 # (status = :converged, iter = 40, res = 2.9299031423172054e-10)
+```
+
+With `scan_start=:multiplier` the first trial has the multiplier $\mu$ of the last accepted step in
+place of its length. At the first iteration it is the GMRES step, $\mu = 0$, so the search needs no
+first length `Δ`. Far from a root the GMRES step is too long, and the first scan may have to halve it
+many times. On the test problem it is accepted at once, and the search takes ten residuals more.
+
+```julia
+nkroot!(bratu!, guess(); trust=:scan, scan=:longest, scan_start=:multiplier, settings...)
+# (status = :converged, iter = 39, res = 2.0526650886146108e-10)
 ```
 
 On the test problem the longest step is the slowest of the rules. It is made for a different
@@ -1634,7 +1645,8 @@ $s(\mu)$ of (6) with $\rho > \eta$, which is the one of the smallest such $\mu$,
 $\ell(\mu) = \lVert s(\mu)\rVert$ decreases. The multiplier has no natural scale, and no factor takes
 it to the GMRES step, $\mu = 0$, so the scan chooses each $\mu$ by its length $\ell(\mu)$, with the
 root finder of the hookstep. The first $\mu$ has $\ell = \Delta$, or is zero if the GMRES step is
-shorter. While the trials are accepted $\ell$ doubles, up to $\Delta_{\max}$ and to the GMRES step,
+shorter. With `scan_start=:multiplier` it is the $\mu$ of the last accepted step, and zero at the
+first iteration. While the trials are accepted $\ell$ doubles, up to $\Delta_{\max}$ and to the GMRES step,
 and while they are rejected it halves. Once the scan holds an accepted $\mu_a$ and a rejected
 $\mu_r < \mu_a$ it tries the $\mu$ of length $\sqrt{\ell(\mu_a)\,\ell(\mu_r)}$, which replaces one of
 the two, until $\ell(\mu_r) \le \sqrt2\,\ell(\mu_a)$. The step of $\mu_a$ is kept, and the next
@@ -1797,16 +1809,17 @@ The tests are in six files beside the unit tests of the Jacobians and of the sol
 - [`test/test_claims.jl`](test/test_claims.jl) holds one test per claim on the behaviour of the
   solver, named after the claim.
 - [`test/test_methods.jl`](test/test_methods.jl) runs the eight methods of
-  [Globalisation](#globalisation) with the three built-in Jacobians on ten test problems, and checks
-  the invariants of the trace on each search.
+  [Globalisation](#globalisation), and the longest step with both values of `scan_start`, with the
+  three built-in Jacobians on ten test problems, and checks the invariants of the trace on each
+  search.
 - [`test/test_dennis.jl`](test/test_dennis.jl) checks `trust=:dennis` against a dense
   implementation of Algorithm A6.4.5 in two unknowns, with the same residual and the same number of
   trials at every Newton step. On searches of up to fifty unknowns, with Krylov spaces that do not
   fill the space and with a preconditioner, it checks every trial against the rules: each rejection,
   doubling and return to the trial before, and the radius of the next iteration.
 - [`test/test_longest.jl`](test/test_longest.jl) checks the steps $s(\mu)$ of the path of the hookstep
-  and the multiplier of a given length against dense algebra, and every trial of `scan=:longest`
-  against the rules of the scan.
+  and the multiplier of a given length against dense algebra, and every trial of `scan=:longest`,
+  with both values of `scan_start`, against the rules of the scan.
 - [`test/test_preconditioning.jl`](test/test_preconditioning.jl) checks the preconditioner and the
   length of the step against dense algebra. On problems of a few unknowns, with a Krylov space that
   fills the space, the step that the solver takes is compared with the Newton step, with the

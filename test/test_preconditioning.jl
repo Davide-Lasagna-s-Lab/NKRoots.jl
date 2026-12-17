@@ -110,9 +110,10 @@ const METHODS = [(name = "classical",    kw = (trust=:classical,)),
                  (name = "backtracking", kw = (globalisation=:backtracking,)),
                  (name = "geodesic own", kw = (trust=:classical, acceleration=:geodesic, acceleration_space=:own)),
                  (name = "dennis",       kw = (trust=:dennis,)),
+                 (name = "longest, μ",   kw = (trust=:scan, scan=:longest, scan_start=:multiplier)),
                  (name = "none",         kw = (globalisation=:none,))]
 
-hookstep(m)    = m.name in ("classical", "greedy", "longest", "geodesic", "geodesic own", "dennis")
+hookstep(m)    = m.name in ("classical", "greedy", "longest", "geodesic", "geodesic own", "dennis", "longest, μ")
 accelerated(m) = m.name in ("geodesic", "geodesic own")
 
 # a search with dual numbers, a Krylov space that may fill the space and never stops on its residual
